@@ -1,0 +1,1328 @@
+package com.audiopdf.reader
+
+import android.Manifest
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+private data class Bookmark(
+    val index: Int,
+    val page: Int,
+    val label: String
+)
+
+private data class ChapterRange(
+    val title: String,
+    val startIndex: Int,
+    val endIndex: Int
+)
+
+@Composable
+private fun BookLogo(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        drawRoundRect(
+            brush = Brush.linearGradient(listOf(ComposeColor(0xFF176FC1), ComposeColor(0xFF007E74))),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.22f)
+        )
+        val sx = size.width / 48f
+        val sy = size.height / 48f
+        val left = Path().apply {
+            moveTo(11*sx, 15*sy); cubicTo(17*sx, 12*sy, 22*sx, 14*sy, 25*sx, 18*sy)
+            lineTo(25*sx, 36*sy); cubicTo(21*sx, 32*sy, 16*sx, 31*sy, 11*sx, 33*sy); close()
+        }
+        val right = Path().apply {
+            moveTo(26*sx, 18*sy); cubicTo(31*sx, 14*sy, 35*sx, 12*sy, 40*sx, 15*sy)
+            lineTo(40*sx, 32*sy); cubicTo(35*sx, 30*sy, 30*sx, 31*sy, 26*sx, 36*sy); close()
+        }
+        drawPath(left, ComposeColor.White)
+        drawPath(right, ComposeColor(0xFFD8F1FF))
+        drawLine(ComposeColor(0xFF176FC1), androidx.compose.ui.geometry.Offset(25*sx, 18*sy), androidx.compose.ui.geometry.Offset(25*sx, 36*sy), strokeWidth = 1.5f*sx)
+    }
+}
+
+@Composable
+private fun TrashIcon(modifier: Modifier = Modifier, tint: ComposeColor = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Canvas(modifier) {
+        val x1 = size.width * 0.27f
+        val x2 = size.width * 0.73f
+        val top = size.height * 0.28f
+        val bottom = size.height * 0.84f
+        val stroke = size.minDimension * 0.09f
+        drawLine(tint, androidx.compose.ui.geometry.Offset(x1, top), androidx.compose.ui.geometry.Offset(x1 + stroke, bottom), stroke)
+        drawLine(tint, androidx.compose.ui.geometry.Offset(x2, top), androidx.compose.ui.geometry.Offset(x2 - stroke, bottom), stroke)
+        drawLine(tint, androidx.compose.ui.geometry.Offset(x1 + stroke, bottom), androidx.compose.ui.geometry.Offset(x2 - stroke, bottom), stroke)
+        drawLine(tint, androidx.compose.ui.geometry.Offset(size.width * 0.17f, size.height * 0.22f), androidx.compose.ui.geometry.Offset(size.width * 0.83f, size.height * 0.22f), stroke)
+        drawLine(tint, androidx.compose.ui.geometry.Offset(size.width * 0.4f, size.height * 0.12f), androidx.compose.ui.geometry.Offset(size.width * 0.6f, size.height * 0.12f), stroke)
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private val supportedExtensions = setOf("txt", "pdf", "docx", "epub")
+    private var playbackService: PlaybackService? = null
+    private var serviceBound = false
+
+    private val prefs by lazy {
+        getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            playbackService = (service as? PlaybackService.LocalBinder)?.getService()
+            serviceBound = playbackService != null
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            playbackService = null
+            serviceBound = false
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        bindService(Intent(this, PlaybackService::class.java), connection, Context.BIND_AUTO_CREATE)
+        setContent {
+            var themeChoice by remember { mutableIntStateOf(prefs.getInt("theme_choice", -1)) }
+            val dark = if (themeChoice < 0) isSystemInDarkTheme() else themeChoice == 1
+            val scheme = if (dark) darkColorScheme(
+                primary = ComposeColor(0xFF5BAEF0), secondary = ComposeColor(0xFF00A391),
+                background = ComposeColor(0xFF0E1015), surface = ComposeColor(0xFF1B2432),
+                surfaceVariant = ComposeColor(0xFF202A39), onSurface = ComposeColor(0xFFE7ECF3)
+            ) else lightColorScheme(
+                primary = ComposeColor(0xFF267FCC), secondary = ComposeColor(0xFF008577),
+                background = ComposeColor(0xFFF3F6FA), surface = ComposeColor(0xFFFFFFFF),
+                surfaceVariant = ComposeColor(0xFFE9EFF6)
+            )
+            SideEffect {
+                val barColor = if (dark) android.graphics.Color.rgb(14, 16, 21) else android.graphics.Color.rgb(243, 246, 250)
+                window.statusBarColor = barColor
+                window.navigationBarColor = barColor
+                window.decorView.systemUiVisibility = if (dark) 0 else
+                    android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+            MaterialTheme(colorScheme = scheme) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App(onTheme = { value -> themeChoice = value; prefs.edit().putInt("theme_choice", value).apply() }) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (serviceBound) {
+            unbindService(connection)
+            serviceBound = false
+        }
+        super.onDestroy()
+    }
+
+    private fun saved() = filesDir.listFiles { f ->
+        f.isFile && f.extension.lowercase() in supportedExtensions
+    }?.sortedByDescending { it.lastModified() }.orEmpty()
+
+    private fun folders(): List<String> = try {
+        val a = JSONArray(prefs.getString("library_folders", "[]"))
+        (0 until a.length()).map { a.getString(it) }
+    } catch (_: Exception) { emptyList() }
+    private fun saveFolders(value: List<String>) = prefs.edit().putString("library_folders", JSONArray(value.distinct().sorted()).toString()).apply()
+    private fun fileFolder(file: File): String = prefs.getString("folder_${file.name}", "") ?: ""
+
+    private fun paste(folder: String): String {
+        return try {
+            val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
+                ?: return "Clipboard is empty. Copy some text, then try again."
+            if (clip.itemCount == 0) return "Clipboard is empty. Copy some text, then try again."
+            val item = clip.getItemAt(0)
+            val text = (item.coerceToText(this)?.toString().orEmpty().ifBlank { item.htmlText.orEmpty() }).trim()
+            if (text.isBlank()) return "The clipboard does not contain readable text."
+            val file = File(filesDir, "Pasted-${System.currentTimeMillis()}.txt")
+            file.writeText(text)
+            if (folder.isNotBlank()) prefs.edit().putString("folder_${file.name}", folder).apply()
+            "Pasted ${text.length} characters into your library."
+        } catch (e: Exception) { "Could not paste clipboard text: ${e.message ?: "try copying the text again"}" }
+    }
+
+    private fun title(file: File): String =
+        if (file.extension.equals("txt", true))
+            file.useLines { it.firstOrNull()?.take(40) ?: file.nameWithoutExtension }
+        else file.nameWithoutExtension
+
+    private fun saveResumeIndex(fileName: String, index: Int) {
+        prefs.edit()
+            .putInt("resume_index_$fileName", index)
+            .putString("last_file_name", fileName)
+            .apply()
+    }
+
+    private fun loadResumeIndex(fileName: String): Int =
+        prefs.getInt("resume_index_$fileName", 0).coerceAtLeast(0)
+
+    private fun getLastOpenedFileName(): String? =
+        prefs.getString("last_file_name", null)
+
+    private fun loadBookmarks(fileName: String): List<Bookmark> {
+        val raw = prefs.getString("bookmarks_$fileName", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        Bookmark(
+                            index = obj.getInt("index"),
+                            page = obj.optInt("page", 0),
+                            label = obj.optString("label", "")
+                        )
+                    )
+                }
+            }.sortedBy { it.index }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveBookmarks(fileName: String, bookmarks: List<Bookmark>) {
+        val arr = JSONArray()
+        bookmarks.sortedBy { it.index }.forEach { bm ->
+            arr.put(
+                JSONObject()
+                    .put("index", bm.index)
+                    .put("page", bm.page)
+                    .put("label", bm.label)
+            )
+        }
+        prefs.edit().putString("bookmarks_$fileName", arr.toString()).apply()
+    }
+
+    private fun clearFileMetadata(fileName: String) {
+        val editor = prefs.edit()
+            .remove("resume_index_$fileName")
+            .remove("bookmarks_$fileName")
+            .remove("folder_$fileName")
+            .remove("total_parts_$fileName")
+        if (getLastOpenedFileName() == fileName) {
+            editor.remove("last_file_name")
+        }
+        editor.apply()
+    }
+
+    private fun importDocument(uri: Uri): File {
+        val displayName = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }?.takeIf { it.isNotBlank() }
+
+        val mimeType = contentResolver.getType(uri).orEmpty()
+        val inferredExt = when {
+            displayName?.endsWith(".pdf", true) == true || mimeType == "application/pdf" -> "pdf"
+            displayName?.endsWith(".docx", true) == true ||
+                mimeType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            displayName?.endsWith(".epub", true) == true || mimeType == "application/epub+zip" -> "epub"
+            else -> throw IOException("Unsupported file type. Please select a PDF, DOCX, or EPUB file.")
+        }
+
+        val rawName = displayName ?: "Imported-${System.currentTimeMillis()}.$inferredExt"
+        val safeName = rawName.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            .let { if (it.endsWith(".$inferredExt", true)) it else "$it.$inferredExt" }
+        val destination = File(filesDir, "${System.currentTimeMillis()}-$safeName")
+        contentResolver.openInputStream(uri)?.use { input ->
+            destination.outputStream().use { output -> input.copyTo(output) }
+        } ?: throw IOException("The selected file could not be opened.")
+        return destination
+    }
+
+    private fun formatCountdown(totalSeconds: Long): String {
+        val mins = totalSeconds / 60
+        val secs = totalSeconds % 60
+        return "%02d:%02d".format(mins, secs)
+    }
+
+    private fun formatTimeRemaining(totalSeconds: Long): String {
+        if (totalSeconds <= 0L) return "0m left"
+        val hours = totalSeconds / 3600
+        val mins = (totalSeconds % 3600) / 60
+        val secs = totalSeconds % 60
+        return when {
+            hours > 0 -> "~${hours}h ${mins}m left"
+            mins > 0 -> "~${mins}m ${secs}s left"
+            else -> "~${secs}s left"
+        }
+    }
+
+    private fun buildChapterRanges(chapters: List<Chapter>): List<ChapterRange> {
+        val ranges = mutableListOf<ChapterRange>()
+        var cursor = 0
+        for (chapter in chapters) {
+            if (chapter.sentences.isNotEmpty()) {
+                val start = cursor
+                val end = cursor + chapter.sentences.lastIndex
+                ranges += ChapterRange(chapter.title, start, end)
+                cursor = end + 1
+            }
+        }
+        return ranges
+    }
+
+    @Composable
+    private fun App(onTheme: (Int) -> Unit) {
+        var files by remember { mutableStateOf(saved()) }
+        var open by remember { mutableStateOf<Document?>(null) }
+        var openFile by remember { mutableStateOf<File?>(null) }
+        var importing by remember { mutableStateOf(false) }
+        var openingTitle by remember { mutableStateOf<String?>(null) }
+        var ocrProgress by remember { mutableStateOf<OcrProgress?>(null) }
+        var openJob by remember { mutableStateOf<Job?>(null) }
+        var message by remember { mutableStateOf<String?>(null) }
+        var lastOpenedFileName by remember { mutableStateOf(getLastOpenedFileName()) }
+        var folderList by remember { mutableStateOf(folders()) }
+        var selectedFolder by remember { mutableStateOf("") }
+        var searchQuery by remember { mutableStateOf("") }
+        var folderDialog by remember { mutableStateOf(false) }
+        var newFolderName by remember { mutableStateOf("") }
+        var moveFile by remember { mutableStateOf<File?>(null) }
+        var speechRate by remember { mutableFloatStateOf(prefs.getFloat("speech_rate", 1f).coerceIn(0.5f, 2f)) }
+        var readerFontSize by remember { mutableIntStateOf(prefs.getInt("reader_font_size", 20).coerceIn(16, 28)) }
+        var showReaderSettings by remember { mutableStateOf(false) }
+        val playbackState by PlaybackService.state.collectAsState()
+        val scope = rememberCoroutineScope()
+
+        val notificationPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { /* Playback works even if notification permission is denied; system just hides the notification. */ }
+
+        LaunchedEffect(Unit) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+
+        val documentPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    importing = true
+                    message = null
+                    try {
+                        // Copy into app-private storage immediately: later reading is offline
+                        // and does not depend on the cloud provider retaining the URI.
+                        val file = withContext(Dispatchers.IO) { importDocument(uri) }
+                        if (selectedFolder.isNotBlank() && selectedFolder != "__unfiled__") {
+                            prefs.edit().putString("folder_${file.name}", selectedFolder).apply()
+                        }
+                        files = saved()
+                        message = "Imported ${file.nameWithoutExtension}"
+                    } catch (e: Exception) {
+                        message = e.message ?: "Document import failed."
+                    } finally {
+                        importing = false
+                    }
+                }
+            }
+        }
+
+        fun openSavedFile(file: File) {
+            if (openingTitle != null || importing) return
+            val docTitle = title(file)
+            openingTitle = docTitle
+            ocrProgress = null
+            message = null
+            openJob = scope.launch {
+                try {
+                    val document = withContext(Dispatchers.IO) {
+                        when (file.extension.lowercase()) {
+                            "pdf" -> PdfParser(this@MainActivity).parse(docTitle, file) { progress ->
+                                withContext(Dispatchers.Main.immediate) {
+                                    ocrProgress = progress
+                                }
+                            }
+                            "docx" -> DocxParser().parse(docTitle, file.readBytes())
+                            "epub" -> EpubParser().parse(docTitle, file.readBytes())
+                            else -> TextParser.parse(docTitle, file.readBytes())
+                        }
+                    }
+                    val allSentences = document.chapters.flatMap { it.sentences }
+                    prefs.edit().putInt("total_parts_${file.name}", allSentences.size).apply()
+                    val resumeIndex = if (allSentences.isNotEmpty()) {
+                        loadResumeIndex(file.name).coerceIn(allSentences.indices)
+                    } else 0
+                    saveResumeIndex(file.name, resumeIndex)
+                    lastOpenedFileName = file.name
+                    playbackService?.loadDocument(document.title, allSentences, resumeIndex)
+                    openFile = file
+                    open = document
+                } catch (_: CancellationException) {
+                    message = "Cancelled opening $docTitle."
+                } catch (e: Exception) {
+                    message = e.message ?: "Unable to read this document."
+                } finally {
+                    openingTitle = null
+                    ocrProgress = null
+                    openJob = null
+                }
+            }
+        }
+
+        Column(Modifier.safeDrawingPadding().padding(16.dp)) {
+            if (open == null) {
+                BackHandler(enabled = openingTitle != null) {
+                    openJob?.cancel()
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BookLogo(Modifier.size(52.dp))
+                        Text("Audio Documents", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif))
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        TextButton(onClick = {
+                            try { startActivity(Intent(Settings.ACTION_TTS_SETTINGS)) }
+                            catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                        }) { Text("⚙") }
+                        TextButton(onClick = { onTheme(if (prefs.getInt("theme_choice", -1) == 1) 0 else 1) }) { Text("◐") }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = selectedFolder.isBlank(), onClick = { selectedFolder = "" }, label = { Text("All") })
+                    FilterChip(selected = selectedFolder == "__unfiled__", onClick = { selectedFolder = "__unfiled__" }, label = { Text("Unfiled") })
+                    folderList.forEach { folder -> FilterChip(selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
+                    TextButton(onClick = { folderDialog = true }) { Text("＋ Folders") }
+                }
+                OutlinedTextField(
+                    value = searchQuery, onValueChange = { searchQuery = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Search documents") }, leadingIcon = { Text("⌕", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) },
+                    shape = RoundedCornerShape(20.dp)
+                )
+                val visibleFiles = files.filter {
+                    (selectedFolder.isBlank() || if (selectedFolder == "__unfiled__") fileFolder(it).isBlank() else fileFolder(it) == selectedFolder) &&
+                        (searchQuery.isBlank() || title(it).contains(searchQuery, true) || it.name.contains(searchQuery, true))
+                }
+
+                val resumeCandidate = remember(files, lastOpenedFileName) {
+                    val targetName = lastOpenedFileName ?: return@remember null
+                    files.firstOrNull { it.name == targetName && loadResumeIndex(it.name) > 0 }
+                }
+                resumeCandidate?.let { resumeFile ->
+                    Spacer(Modifier.height(8.dp))
+                    ElevatedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = openingTitle == null && !importing) {
+                                openSavedFile(resumeFile)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Resume reading", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    title(resumeFile),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = { openSavedFile(resumeFile) },
+                                enabled = openingTitle == null && !importing
+                            ) {
+                                Text("Resume")
+                            }
+                        }
+                    }
+                }
+
+                LazyColumn(Modifier.weight(1f)) {
+                    itemsIndexed(visibleFiles) { _, file ->
+                        val savedPos = loadResumeIndex(file.name)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(22.dp))
+                                .clickable(enabled = openingTitle == null && !importing) {
+                                    openSavedFile(file)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            BookLogo(Modifier.size(54.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(title(file), style = MaterialTheme.typography.titleMedium)
+                                if (savedPos > 0) {
+                                    Text(
+                                        "${((savedPos * 100f) / prefs.getInt("total_parts_${file.name}", 0).coerceAtLeast(1)).roundToInt()}% read · part ${savedPos + 1}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                TextButton(onClick = { moveFile = file }, enabled = openingTitle == null, contentPadding = PaddingValues(2.dp)) { Text("⋮", fontSize = 22.sp) }
+                                TextButton(
+                                onClick = {
+                                    file.delete()
+                                    clearFileMetadata(file.name)
+                                    lastOpenedFileName = getLastOpenedFileName()
+                                    files = saved()
+                                },
+                                enabled = openingTitle == null,
+                                contentPadding = PaddingValues(2.dp)
+                            ) { TrashIcon(Modifier.size(22.dp)) }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                openingTitle?.let { currentTitle ->
+                    ElevatedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            val progress = ocrProgress
+                            if (progress != null) {
+                                Text(
+                                    "Scanning text (OCR): $currentTitle",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Page ${progress.currentPdfPage} of ${progress.totalPdfPages} (${progress.processedOcrPages}/${progress.totalOcrPages} scanned)",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                LinearProgressIndicator(
+                                    progress = {
+                                        progress.processedOcrPages.toFloat() / progress.totalOcrPages.coerceAtLeast(1)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Text(
+                                    "Opening $currentTitle…",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { openJob?.cancel() }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (visibleFiles.isEmpty()) Text(if (searchQuery.isBlank()) "No documents here yet. Import a file or paste text." else "No matches.")
+                Button(
+                    onClick = {
+                        documentPicker.launch(
+                            arrayOf(
+                                "application/pdf",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "application/epub+zip"
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !importing && openingTitle == null,
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = PaddingValues(vertical = 20.dp)
+                    ) { Text(if (importing) "Importing…" else "⬆   Import Document") }
+                Spacer(Modifier.height(8.dp))
+                TextButton(
+                    onClick = { message = paste(selectedFolder.takeUnless { it == "__unfiled__" }.orEmpty()); files = saved() },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = openingTitle == null
+                ) {
+                    Text("⎘  Paste from clipboard")
+                }
+                if (folderDialog) AlertDialog(
+                    onDismissRequest = { folderDialog = false }, title = { Text("New folder") },
+                    text = { OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Folder name") }, singleLine = true) },
+                    confirmButton = { TextButton(onClick = { val name = newFolderName.trim(); if (name.isNotEmpty()) { folderList = (folderList + name).distinct().sorted(); saveFolders(folderList); selectedFolder = name }; newFolderName = ""; folderDialog = false }) { Text("Create") } },
+                    dismissButton = { TextButton(onClick = { folderDialog = false }) { Text("Cancel") } }
+                )
+                moveFile?.let { file -> AlertDialog(
+                    onDismissRequest = { moveFile = null }, title = { Text("Move document") },
+                    text = { Column {
+                        TextButton(onClick = { prefs.edit().remove("folder_${file.name}").apply(); files = saved(); moveFile = null }) { Text("All folders") }
+                        TextButton(onClick = { prefs.edit().putString("folder_${file.name}", "").apply(); files = saved(); moveFile = null }) { Text("Unfiled") }
+                        folderList.forEach { folder -> TextButton(onClick = { prefs.edit().putString("folder_${file.name}", folder).apply(); files = saved(); moveFile = null }) { Text(folder) } }
+                    } }, confirmButton = {}, dismissButton = { TextButton(onClick = { moveFile = null }) { Text("Cancel") } }
+                ) }
+                message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            } else {
+                val doc = open!!
+                val currentFile = openFile
+                val isPdf = currentFile?.extension.equals("pdf", true)
+                val lines = remember(doc) { doc.chapters.flatMap { it.sentences } }
+                val chapterRanges = remember(doc) { buildChapterRanges(doc.chapters) }
+                val maxPage = remember(lines) { lines.maxOfOrNull { it.page } ?: 0 }
+
+                var bookmarks by remember(currentFile?.name) {
+                    mutableStateOf(currentFile?.let { loadBookmarks(it.name) } ?: emptyList())
+                }
+                var showBookmarksDialog by remember { mutableStateOf(false) }
+                var showChaptersDialog by remember { mutableStateOf(false) }
+                var showGoToPageDialog by remember { mutableStateOf(false) }
+                var showPdfViewer by remember { mutableStateOf(false) }
+                var pdfViewerPage by remember { mutableStateOf(1) }
+
+                // Persist reading position whenever index advances.
+                LaunchedEffect(playbackState.index, currentFile?.name) {
+                    val fileName = currentFile?.name ?: return@LaunchedEffect
+                    if (lines.isNotEmpty()) {
+                        saveResumeIndex(fileName, playbackState.index.coerceIn(lines.indices))
+                    }
+                }
+
+                val currentSentence = lines.getOrNull(playbackState.index)
+                val currentPage = currentSentence?.page?.takeIf { it > 0 } ?: 1
+                val currentChapter = chapterRanges.firstOrNull {
+                    playbackState.index in it.startIndex..it.endIndex
+                }
+
+                val close = {
+                    currentFile?.name?.let { saveResumeIndex(it, playbackState.index) }
+                    playbackService?.stopPlaybackAndService()
+                    open = null
+                    openFile = null
+                }
+
+                if (showPdfViewer && isPdf && currentFile != null) {
+                    BackHandler { showPdfViewer = false }
+                    ZoomablePdfPageScreen(
+                        file = currentFile,
+                        initialPage = pdfViewerPage,
+                        onPageChanged = { pdfViewerPage = it },
+                        onReadFromPage = { page ->
+                            val targetIdx = lines.indexOfFirst { it.page >= page }
+                                .let { if (it >= 0) it else lines.lastIndex }
+                            if (targetIdx >= 0) {
+                                playbackService?.seekTo(targetIdx)
+                            }
+                            showPdfViewer = false
+                        },
+                        onClose = { showPdfViewer = false }
+                    )
+                } else {
+                    BackHandler { close() }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(close) { Text("Back") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val isBookmarked = bookmarks.any { it.index == playbackState.index }
+                            TextButton(
+                                onClick = {
+                                    val fileName = currentFile?.name ?: return@TextButton
+                                    val idx = playbackState.index
+                                    val updated = if (isBookmarked) {
+                                        bookmarks.filterNot { it.index == idx }
+                                    } else {
+                                        val snippet = currentSentence?.text?.take(60).orEmpty()
+                                        bookmarks + Bookmark(idx, currentPage, snippet)
+                                    }
+                                    bookmarks = updated.sortedBy { it.index }
+                                    saveBookmarks(fileName, bookmarks)
+                                },
+                                enabled = lines.isNotEmpty()
+                            ) {
+                                Text(if (isBookmarked) "Bookmarked" else "Bookmark")
+                            }
+                            TextButton(onClick = { showBookmarksDialog = true }) {
+                                Text("Marks (${bookmarks.size})")
+                            }
+                            if (isPdf) {
+                                TextButton(
+                                    onClick = {
+                                        pdfViewerPage = currentPage
+                                        showPdfViewer = true
+                                    }
+                                ) {
+                                    Text("PDF View")
+                                }
+                            }
+                            TextButton(onClick = { showReaderSettings = true }) { Text("☷") }
+                        }
+                    }
+
+                    Text(
+                        doc.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    val state = rememberLazyListState()
+                    LaunchedEffect(playbackState.index) {
+                        if (lines.isNotEmpty()) {
+                            state.animateScrollToItem(playbackState.index.coerceIn(lines.indices))
+                        }
+                    }
+                    LazyColumn(Modifier.weight(1f), state) {
+                        itemsIndexed(lines) { i, sentence ->
+                            val isCurrent = i == playbackState.index
+                            val hasMark = bookmarks.any { it.index == i }
+                            val color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surface
+                            val prefix = buildString {
+                                if (hasMark) append("[★] ")
+                                if (sentence.page > 0) append("[Page ${sentence.page}] ")
+                            }
+                            Text(
+                                prefix + sentence.text,
+                                Modifier.fillMaxWidth().background(color)
+                                    .clickable {
+                                        PlaybackService.start(this@MainActivity)
+                                        playbackService?.playFrom(i)
+                                    }.padding(6.dp),
+                                fontSize = readerFontSize.sp,
+                                fontFamily = FontFamily.Serif,
+                                lineHeight = (readerFontSize * 1.48f).sp
+                            )
+                        }
+                    }
+
+                    // Page sliding & Go to page (when document has page numbers)
+                    if (maxPage > 1) {
+                        var sliderPage by remember(currentPage) { mutableFloatStateOf(currentPage.toFloat()) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { showGoToPageDialog = true }) {
+                                Text("Page ${sliderPage.roundToInt()} / $maxPage")
+                            }
+                            Slider(
+                                value = sliderPage,
+                                onValueChange = { sliderPage = it },
+                                onValueChangeFinished = {
+                                    val targetPage = sliderPage.roundToInt().coerceIn(1, maxPage)
+                                    val targetIdx = lines.indexOfFirst { it.page >= targetPage }
+                                        .let { if (it >= 0) it else lines.lastIndex }
+                                    if (targetIdx >= 0) {
+                                        playbackService?.seekTo(targetIdx)
+                                    }
+                                },
+                                valueRange = 1f..maxPage.toFloat(),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    // Current chapter progress bar + Chapters sheet trigger
+                    currentChapter?.let { ch ->
+                        val chCount = (ch.endIndex - ch.startIndex + 1).coerceAtLeast(1)
+                        val chPos = (playbackState.index - ch.startIndex + 1).coerceIn(1, chCount)
+                        val chFraction = chPos.toFloat() / chCount
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showChaptersDialog = true }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "${ch.title} (${(chFraction * 100).roundToInt()}%)",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "Chapters",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { chFraction },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+
+                    // Overall document progress & time remaining
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            if (lines.isNotEmpty()) "Part ${playbackState.index + 1} / ${lines.size}" else "0 / 0",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Text(
+                            formatTimeRemaining(playbackState.estimatedRemainingSeconds),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { (playbackState.index + 1f) / lines.size.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    // Playback controls: Prev, -30s, Play/Pause, +30s, Next
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp)).padding(vertical = 10.dp, horizontal = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                PlaybackService.start(this@MainActivity)
+                                playbackService?.previous()
+                            },
+                            enabled = lines.isNotEmpty(),
+                            modifier = Modifier.size(48.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
+                        ) { Text("|◀") }
+                        OutlinedButton(
+                            onClick = {
+                                playbackService?.skipSeconds(-30)
+                            },
+                            enabled = lines.isNotEmpty(),
+                            modifier = Modifier.size(52.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
+                        ) { Text("↶30", fontSize = 12.sp) }
+                        Button(
+                            onClick = {
+                                if (playbackState.playing) {
+                                    playbackService?.pause()
+                                } else {
+                                    PlaybackService.start(this@MainActivity)
+                                    playbackService?.playFrom(playbackState.index)
+                                }
+                            },
+                            enabled = lines.isNotEmpty(),
+                            modifier = Modifier.size(64.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
+                        ) { Text(if (playbackState.playing) "Ⅱ" else "▶", fontSize = 22.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                playbackService?.skipSeconds(30)
+                            },
+                            enabled = lines.isNotEmpty(),
+                            modifier = Modifier.size(52.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
+                        ) { Text("↷30", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                PlaybackService.start(this@MainActivity)
+                                playbackService?.next()
+                            },
+                            enabled = lines.isNotEmpty(),
+                            modifier = Modifier.size(48.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
+                        ) { Text("▶|") }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val remaining = playbackState.sleepTimerRemainingSeconds
+                        Text(
+                            if (remaining != null) "Sleep ${formatCountdown(remaining)}" else "Sleep:",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        val timerOptions = listOf(10, 15, 30, 60)
+                        timerOptions.forEach { mins ->
+                            val selected = playbackState.sleepTimerMinutes == mins
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    playbackService?.setSleepTimer(if (selected) null else mins)
+                                },
+                                label = { Text("${mins}m") }
+                            )
+                        }
+                    }
+
+                    if (showReaderSettings) AlertDialog(
+                        onDismissRequest = { showReaderSettings = false },
+                        title = { Text("Reading settings", fontFamily = FontFamily.Serif) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Reading speed   ${"%.1f".format(speechRate)}×")
+                                Slider(
+                                    value = speechRate,
+                                    onValueChange = { value -> speechRate = value; prefs.edit().putFloat("speech_rate", value).apply(); playbackService?.setSpeechRate(value) },
+                                    valueRange = 0.5f..2f,
+                                    steps = 14
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("0.5×", style = MaterialTheme.typography.labelSmall)
+                                    Text("1.0×", style = MaterialTheme.typography.labelSmall)
+                                    Text("2.0×", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text("Text size")
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    listOf(16, 20, 24, 28).forEachIndexed { i, size ->
+                                        FilterChip(
+                                            selected = readerFontSize == size,
+                                            onClick = { readerFontSize = size; prefs.edit().putInt("reader_font_size", size).apply() },
+                                            label = { Text(listOf("Small", "Medium", "Large", "XL")[i]) }
+                                        )
+                                    }
+                                }
+                                Text("Appearance")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf("System" to -1, "Light" to 0, "Dark" to 1).forEach { (label, value) ->
+                                        FilterChip(selected = prefs.getInt("theme_choice", -1) == value, onClick = { onTheme(value) }, label = { Text(label) })
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { try { startActivity(Intent(Settings.ACTION_TTS_SETTINGS)) } catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) } },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Language and voice settings  ›") }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { showReaderSettings = false }) { Text("Done") } }
+                    )
+
+                    if (showGoToPageDialog && maxPage > 1) {
+                        GoToPageDialog(
+                            currentPage = currentPage,
+                            maxPage = maxPage,
+                            onDismiss = { showGoToPageDialog = false },
+                            onConfirm = { targetPage ->
+                                val targetIdx = lines.indexOfFirst { it.page >= targetPage }
+                                    .let { if (it >= 0) it else lines.lastIndex }
+                                if (targetIdx >= 0) {
+                                    playbackService?.seekTo(targetIdx)
+                                }
+                                showGoToPageDialog = false
+                            }
+                        )
+                    }
+
+                    if (showChaptersDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showChaptersDialog = false },
+                            title = { Text("Chapters (${chapterRanges.size})") },
+                            text = {
+                                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                                    itemsIndexed(chapterRanges) { _, ch ->
+                                        val chCount = (ch.endIndex - ch.startIndex + 1).coerceAtLeast(1)
+                                        val progress = when {
+                                            playbackState.index > ch.endIndex -> 1f
+                                            playbackState.index < ch.startIndex -> 0f
+                                            else -> (playbackState.index - ch.startIndex + 1).toFloat() / chCount
+                                        }
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    playbackService?.seekTo(ch.startIndex)
+                                                    showChaptersDialog = false
+                                                }
+                                                .padding(vertical = 8.dp)
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    ch.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    "${(progress * 100).roundToInt()}%",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            LinearProgressIndicator(
+                                                progress = { progress },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showChaptersDialog = false }) { Text("Close") }
+                            }
+                        )
+                    }
+
+                    if (showBookmarksDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showBookmarksDialog = false },
+                            title = { Text("Bookmarks (${bookmarks.size})") },
+                            text = {
+                                if (bookmarks.isEmpty()) {
+                                    Text("No bookmarks yet. Tap Bookmark while reading to save your place.")
+                                } else {
+                                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                                        itemsIndexed(bookmarks) { _, bm ->
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        playbackService?.seekTo(bm.index)
+                                                        showBookmarksDialog = false
+                                                    }
+                                                    .padding(vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    val meta = if (bm.page > 0) "Page ${bm.page} • Part ${bm.index + 1}"
+                                                    else "Part ${bm.index + 1}"
+                                                    Text(meta, style = MaterialTheme.typography.labelMedium)
+                                                    if (bm.label.isNotBlank()) {
+                                                        Text(
+                                                            bm.label,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        val fileName = currentFile?.name ?: return@TextButton
+                                                        val updated = bookmarks.filterNot { it.index == bm.index }
+                                                        bookmarks = updated
+                                                        saveBookmarks(fileName, updated)
+                                                    }
+                                                ) { Text("Remove") }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showBookmarksDialog = false }) { Text("Close") }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun GoToPageDialog(
+        currentPage: Int,
+        maxPage: Int,
+        onDismiss: () -> Unit,
+        onConfirm: (Int) -> Unit
+    ) {
+        var input by remember { mutableStateOf(currentPage.toString()) }
+        val parsed = input.trim().toIntOrNull()
+        val valid = parsed != null && parsed in 1..maxPage
+
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Go to page (1–$maxPage)") },
+            text = {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { value ->
+                        if (value.all { it.isDigit() }) input = value
+                    },
+                    singleLine = true,
+                    label = { Text("Page number") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = input.isNotEmpty() && !valid
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { if (valid) onConfirm(parsed!!) },
+                    enabled = valid
+                ) { Text("Go") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        )
+    }
+
+    @Composable
+    private fun ZoomablePdfPageScreen(
+        file: File,
+        initialPage: Int,
+        onPageChanged: (Int) -> Unit,
+        onReadFromPage: (Int) -> Unit,
+        onClose: () -> Unit
+    ) {
+        var totalPages by remember { mutableIntStateOf(1) }
+        var pageNumber by remember { mutableIntStateOf(initialPage.coerceAtLeast(1)) }
+        var sliderPage by remember { mutableFloatStateOf(initialPage.coerceAtLeast(1).toFloat()) }
+        var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+        var rendering by remember { mutableStateOf(true) }
+        var renderError by remember { mutableStateOf<String?>(null) }
+        var showGoToDialog by remember { mutableStateOf(false) }
+
+        var scale by remember { mutableFloatStateOf(1f) }
+        var offset by remember { mutableStateOf(Offset.Zero) }
+        var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+        DisposableEffect(Unit) {
+            onDispose {
+                renderedBitmap?.recycle()
+                renderedBitmap = null
+            }
+        }
+
+        LaunchedEffect(file, pageNumber) {
+            rendering = true
+            renderError = null
+            scale = 1f
+            offset = Offset.Zero
+            try {
+                val (count, bmp) = withContext(Dispatchers.IO) {
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        PdfRenderer(pfd).use { renderer ->
+                            val count = renderer.pageCount.coerceAtLeast(1)
+                            val targetIdx = (pageNumber - 1).coerceIn(0, count - 1)
+                            val bitmap = renderer.openPage(targetIdx).use { page ->
+                                val maxDim = 2048
+                                val rawW = (page.width * 2.2f).toInt().coerceAtLeast(1)
+                                val rawH = (page.height * 2.2f).toInt().coerceAtLeast(1)
+                                val longest = max(rawW, rawH)
+                                val factor = if (longest > maxDim) maxDim.toFloat() / longest else 1f
+                                val w = (rawW * factor).toInt().coerceAtLeast(1)
+                                val h = (rawH * factor).toInt().coerceAtLeast(1)
+                                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                                    it.eraseColor(Color.WHITE)
+                                    page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                }
+                            }
+                            count to bitmap
+                        }
+                    }
+                }
+                totalPages = count
+                val clampedPage = pageNumber.coerceIn(1, count)
+                if (clampedPage != pageNumber) pageNumber = clampedPage
+                sliderPage = pageNumber.toFloat()
+                onPageChanged(pageNumber)
+                val previous = renderedBitmap
+                renderedBitmap = bmp
+                previous?.recycle()
+            } catch (e: Exception) {
+                renderError = e.message ?: "Unable to render this PDF page."
+            } finally {
+                rendering = false
+            }
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(onClick = onClose) { Text("Text View") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (scale > 1.01f) {
+                        TextButton(onClick = { scale = 1f; offset = Offset.Zero }) {
+                            Text("Reset (${String.format("%.1f", scale)}x)")
+                        }
+                    }
+                    TextButton(onClick = { onReadFromPage(pageNumber) }) {
+                        Text("Read Page")
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .onSizeChanged { containerSize = it }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.1f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(containerSize) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 5f)
+                            val maxX = ((containerSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                            val maxY = ((containerSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+                            scale = newScale
+                            offset = if (newScale <= 1f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                )
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = renderedBitmap
+                when {
+                    renderError != null -> Text(renderError!!, style = MaterialTheme.typography.bodyMedium)
+                    bmp != null -> {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "PDF page $pageNumber",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                )
+                        )
+                    }
+                }
+                if (rendering) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            if (totalPages > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showGoToDialog = true }) {
+                        Text("Page ${sliderPage.roundToInt()} / $totalPages")
+                    }
+                    Slider(
+                        value = sliderPage,
+                        onValueChange = { sliderPage = it },
+                        onValueChangeFinished = {
+                            pageNumber = sliderPage.roundToInt().coerceIn(1, totalPages)
+                        },
+                        valueRange = 1f..totalPages.toFloat(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { if (pageNumber > 1) pageNumber -= 1 },
+                    enabled = pageNumber > 1
+                ) { Text("Prev Page") }
+                TextButton(onClick = { showGoToDialog = true }) {
+                    Text("Go to Page ($pageNumber/$totalPages)")
+                }
+                OutlinedButton(
+                    onClick = { if (pageNumber < totalPages) pageNumber += 1 },
+                    enabled = pageNumber < totalPages
+                ) { Text("Next Page") }
+            }
+        }
+
+        if (showGoToDialog) {
+            GoToPageDialog(
+                currentPage = pageNumber,
+                maxPage = totalPages,
+                onDismiss = { showGoToDialog = false },
+                onConfirm = { target ->
+                    pageNumber = target
+                    sliderPage = target.toFloat()
+                    showGoToDialog = false
+                }
+            )
+        }
+    }
+}
