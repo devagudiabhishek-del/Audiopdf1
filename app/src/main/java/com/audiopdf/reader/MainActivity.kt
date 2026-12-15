@@ -443,7 +443,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         TextButton(onClick = {
-                            try { startActivity(Intent(Settings.ACTION_TTS_SETTINGS)) }
+                            try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
                             catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
                         }) { Text("⚙") }
                         TextButton(onClick = { onTheme(if (prefs.getInt("theme_choice", -1) == 1) 0 else 1) }) { Text("◐") }
@@ -951,7 +951,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 OutlinedButton(
-                                    onClick = { try { startActivity(Intent(Settings.ACTION_TTS_SETTINGS)) } catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) } },
+                                    onClick = { try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) } },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("Language and voice settings  ›") }
                             }
