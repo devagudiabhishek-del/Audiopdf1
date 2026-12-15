@@ -25,6 +25,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -342,6 +343,7 @@ class MainActivity : ComponentActivity() {
         var folderDialog by remember { mutableStateOf(false) }
         var newFolderName by remember { mutableStateOf("") }
         var moveFile by remember { mutableStateOf<File?>(null) }
+        var voiceId by remember { mutableIntStateOf(prefs.getInt("voice_id", DEFAULT_VOICE)) }
         var speechRate by remember { mutableFloatStateOf(prefs.getFloat("speech_rate", 1f).coerceIn(0.5f, 2f)) }
         var readerFontSize by remember { mutableIntStateOf(prefs.getInt("reader_font_size", 20).coerceIn(16, 28)) }
         var showReaderSettings by remember { mutableStateOf(false) }
@@ -920,7 +922,17 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = { showReaderSettings = false },
                         title = { Text("Reading settings", fontFamily = FontFamily.Serif) },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Voice")
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    VOICES.forEach { (label, id) ->
+                                        FilterChip(
+                                            selected = voiceId == id,
+                                            onClick = { voiceId = id; prefs.edit().putInt("voice_id", id).apply(); playbackService?.setVoice(id) },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
                                 Text("Reading speed   ${"%.1f".format(speechRate)}×")
                                 Slider(
                                     value = speechRate,

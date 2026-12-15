@@ -92,6 +92,7 @@ class PlaybackService : Service() {
         }
         speechRate = getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).getFloat("speech_rate", 1f).coerceIn(0.5f, 2f)
         speaker.setSpeechRate(speechRate)
+        speaker.setVoice(getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).getInt("voice_id", DEFAULT_VOICE))
 
         mediaSession = MediaSessionCompat(this, "AudioPDFMediaSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
@@ -179,6 +180,11 @@ class PlaybackService : Service() {
         speaker.setSpeechRate(safeRate)
         getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).edit().putFloat("speech_rate", safeRate).apply()
         emitState()
+    }
+
+    fun setVoice(id: Int) {
+        getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).edit().putInt("voice_id", id).apply()
+        speaker.setVoice(id)
     }
 
     fun skipSeconds(deltaSeconds: Int) {
