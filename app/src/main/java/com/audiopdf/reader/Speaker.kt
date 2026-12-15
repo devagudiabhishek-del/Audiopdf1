@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /** Voice ids match the speaker order in kokoro-en-v0_19. -1 means the phone's own voice. */
 val VOICES: List<Pair<String, Int>> = listOf(
@@ -40,7 +41,45 @@ val VOICES: List<Pair<String, Int>> = listOf(
 
 const val DEFAULT_VOICE = 5
 
-private class Clip(val index: Int, val audio: GeneratedAudio)
+private class Clip(val index: Int, val audio: GeneratedAudio?)
+
+private const val MAX_CHUNK = 160
+
+/** Breaks a paragraph into short pieces so the voice can start each one quickly. */
+private fun chunks(text: String): List<String> {
+    val clean = text
+        .replace(Regex("[()\\[\\]{}]"), ", ")
+        .replace(Regex("\\.{2,}"), ".")
+        .replace(Regex("\\s*,(\\s*,)+"), ",")
+        .replace(Regex("\\s+([,.;:!?])"), "$1")
+        .replace(Regex("\\s+"), " ")
+        .trim(' ', ',')
+
+    val result = mutableListOf<String>()
+    var current = ""
+    for (sentence in clean.split(Regex("(?<=[.!?;:])\\s+"))) {
+        var rest = sentence
+        val parts = mutableListOf<String>()
+        while (rest.length > MAX_CHUNK) {
+            var cut = rest.lastIndexOf(", ", MAX_CHUNK - 1) + 1
+            if (cut < MAX_CHUNK / 3) cut = rest.lastIndexOf(' ', MAX_CHUNK)
+            if (cut <= 0) cut = MAX_CHUNK
+            parts.add(rest.substring(0, cut).trim())
+            rest = rest.substring(cut).trim()
+        }
+        parts.add(rest)
+        for (part in parts) {
+            if (current.isNotEmpty() && current.length + part.length + 1 > MAX_CHUNK) {
+                result.add(current)
+                current = ""
+            }
+            current = if (current.isEmpty()) part else "$current $part"
+        }
+    }
+    if (current.isNotEmpty()) result.add(current)
+    // Skip pieces that are only punctuation.
+    return result.filter { piece -> piece.any { it.isLetterOrDigit() } }
+}
 
 class Speaker(
     context: Context,
@@ -190,20 +229,25 @@ class Speaker(
     private fun speakWithKokoro(run: Int) {
         val list = sentences
         val start = index
-        val queue = ArrayBlockingQueue<Clip>(1)
+        val queue = ArrayBlockingQueue<Clip>(4)
         fun stale() = token.get() != run
 
-        // Producer: generates one sentence ahead to shorten pauses.
+        // Producer: generates a few pieces ahead to shorten pauses.
         thread {
             try {
-                for (i in start until list.size) {
-                    val audio = synchronized(engineLock) {
-                        if (stale() || released) null
-                        else loadEngine().generate(list[i].text, voice, speechRate)
-                    } ?: break
-                    val clip = Clip(i, audio)
+                fun send(clip: Clip) {
                     while (!stale() && !queue.offer(clip, 100, TimeUnit.MILLISECONDS)) Unit
                 }
+                for (i in start until list.size) {
+                    for (piece in chunks(list[i].text)) {
+                        val audio = synchronized(engineLock) {
+                            if (stale() || released) null
+                            else loadEngine().generate(piece, voice, speechRate)
+                        } ?: return@thread
+                        send(Clip(i, audio))
+                    }
+                }
+                send(Clip(-1, null)) // end of document
             } catch (e: Throwable) {
                 fallBack(run, e)
             }
@@ -212,17 +256,16 @@ class Speaker(
         // Consumer: plays the sentences and moves the highlight.
         thread {
             try {
-                var next = start
-                while (next < list.size && !stale()) {
+                while (!stale()) {
                     val clip = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                    val audio = clip.audio ?: break
                     mainHandler.post {
-                        if (!stale()) {
+                        if (!stale() && index != clip.index) {
                             index = clip.index
                             onStateChanged(index, true)
                         }
                     }
-                    play(clip.audio, run)
-                    next++
+                    play(audio, run)
                 }
                 mainHandler.post {
                     if (!stale()) {
@@ -237,8 +280,13 @@ class Speaker(
     }
 
     private fun play(audio: GeneratedAudio, run: Int) {
-        val samples = audio.samples
-        if (samples.isEmpty() || token.get() != run) return
+        val all = audio.samples
+        // Cut the silence at both ends, keeping a short natural pause.
+        val first = all.indexOfFirst { abs(it) > 0.01f }
+        if (first < 0 || token.get() != run) return
+        val last = all.indexOfLast { abs(it) > 0.01f }
+        val pad = audio.sampleRate / 12
+        val samples = all.copyOfRange(maxOf(0, first - pad / 2), minOf(all.size, last + pad))
         val pcm = ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
         val track = AudioTrack.Builder()
             .setAudioAttributes(
