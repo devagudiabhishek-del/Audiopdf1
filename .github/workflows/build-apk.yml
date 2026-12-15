@@ -24,6 +24,15 @@ jobs:
         with:
           gradle-version: 8.10.2
 
+      - name: Download voice engine and model
+        run: |
+          base=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          mkdir -p app/libs app/src/main/assets
+          curl -fL --retry 3 -o app/libs/sherpa-onnx.aar $base/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar
+          curl -fL --retry 3 -o /tmp/kokoro.tar.bz2 $base/tts-models/kokoro-int8-en-v0_19.tar.bz2
+          tar xjf /tmp/kokoro.tar.bz2 -C /tmp
+          (cd /tmp/kokoro-int8-en-v0_19 && zip -qr "$GITHUB_WORKSPACE/app/src/main/assets/kokoro.zip" .)
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
