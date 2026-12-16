@@ -22,9 +22,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -43,9 +41,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Share
@@ -169,11 +171,11 @@ class MainActivity : ComponentActivity() {
             var themeChoice by remember { mutableIntStateOf(prefs.getInt("theme_choice", -1)) }
             val dark = if (themeChoice < 0) isSystemInDarkTheme() else themeChoice == 1
             val scheme = if (dark) darkColorScheme(
-                primary = ComposeColor(0xFF6BB9F0), onPrimary = ComposeColor(0xFF0F1E2E),
+                primary = ComposeColor(0xFF55A9ED), onPrimary = ComposeColor(0xFF142B46),
                 primaryContainer = ComposeColor(0xFF2B4A66), secondaryContainer = ComposeColor(0xFF243044), onSecondaryContainer = ComposeColor(0xFFB7C0CE),
                 surfaceContainer = ComposeColor(0xFF172536), surfaceContainerHigh = ComposeColor(0xFF1D2B3B), surfaceVariant = ComposeColor(0xFF151D2B), secondary = ComposeColor(0xFF00A391),
-                background = ComposeColor(0xFF121212), surface = ComposeColor(0xFF1B2430),
-                onSurface = ComposeColor(0xFFE2E4E9)
+                background = ComposeColor(0xFF0D0F12), surface = ComposeColor(0xFF1B2432),
+                onSurface = ComposeColor(0xFFE7ECF3)
             ) else lightColorScheme(
                 primary = ComposeColor(0xFF267FCC), primaryContainer = ComposeColor(0xFFCBE3F8),
                 secondaryContainer = ComposeColor(0xFFDCE6F2), secondary = ComposeColor(0xFF008577),
@@ -181,7 +183,7 @@ class MainActivity : ComponentActivity() {
                 surfaceVariant = ComposeColor(0xFFE9EFF6)
             )
             SideEffect {
-                val barColor = if (dark) android.graphics.Color.rgb(27, 36, 48) else android.graphics.Color.rgb(243, 246, 250)
+                val barColor = if (dark) android.graphics.Color.rgb(14, 16, 21) else android.graphics.Color.rgb(243, 246, 250)
                 window.statusBarColor = barColor
                 window.navigationBarColor = barColor
                 window.decorView.systemUiVisibility = if (dark) 0 else
@@ -727,25 +729,25 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     BackHandler { close() }
-                    Row(Modifier.fillMaxWidth().height(44.dp).background(ComposeColor(0xFF1B2430)), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = close) { Icon(Icons.Filled.ArrowBack, "Back", tint = ComposeColor(0xFFF1F5F9)) }
+                    Row(Modifier.fillMaxWidth().height(44.dp).background(ComposeColor(0xFF263849)), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = close) { Icon(Icons.Filled.ArrowBack, "Back") }
                         Text(doc.title, Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, color = ComposeColor(0xFFF1F5F9))
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         FilledTonalIconButton(onClick = { showReaderSettings = true }, modifier = Modifier.size(36.dp), shape = CircleShape,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = ComposeColor(0xFF24364B), contentColor = ComposeColor(0xFF7CC4FA))) { Icon(Icons.Filled.Tune, "Settings", Modifier.size(18.dp)) }
                     }
                     Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         val isBookmarked = bookmarks.any { it.index == playbackState.index }
-                        TextButton(enabled = lines.isNotEmpty(), onClick = {
-                            val fileName = currentFile?.name ?: return@TextButton
+                        IconButton(enabled = lines.isNotEmpty(), onClick = {
+                            val fileName = currentFile?.name ?: return@IconButton
                             val idx = playbackState.index
                             val updated = if (isBookmarked) bookmarks.filterNot { it.index == idx }
                             else bookmarks + Bookmark(idx, currentPage, currentSentence?.text?.take(60).orEmpty())
                             bookmarks = updated.sortedBy { it.index }
                             saveBookmarks(fileName, bookmarks)
-                        }) { Text(if (isBookmarked) "Bookmarked" else "Bookmark") }
-                        TextButton(onClick = { showBookmarksDialog = true }) { Text("Marks (${bookmarks.size})") }
-                        TextButton(onClick = { showChaptersDialog = true }) { Text("Chapters") }
+                        }) { Icon(if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (isBookmarked) "Remove bookmark" else "Bookmark", tint = ComposeColor(0xFFD6E0EB)) }
+                        IconButton(onClick = { showBookmarksDialog = true }) { Icon(Icons.Filled.Bookmarks, "Bookmarks (${bookmarks.size})", tint = ComposeColor(0xFFD6E0EB)) }
+                        IconButton(onClick = { showChaptersDialog = true }) { Icon(Icons.Filled.MenuBook, "Chapters", tint = ComposeColor(0xFFD6E0EB)) }
                     }
 
                     val state = rememberLazyListState()
@@ -754,11 +756,11 @@ class MainActivity : ComponentActivity() {
                             state.animateScrollToItem(playbackState.index.coerceIn(lines.indices))
                         }
                     }
-                    LazyColumn(Modifier.weight(1f).background(ComposeColor(0xFF121212)), state) {
+                    LazyColumn(Modifier.weight(1f).background(ComposeColor(0xFF101010)), state) {
                         itemsIndexed(lines) { i, sentence ->
                             val isCurrent = i == playbackState.index
                             val hasMark = bookmarks.any { it.index == i }
-                            val color = if (isCurrent) ComposeColor(0xFF1B2430) else ComposeColor(0xFF121212)
+                            val color = if (isCurrent) ComposeColor(0xFF242424) else ComposeColor(0xFF101010)
                             val prefix = buildString {
                                 if (hasMark) append("[★] ")
                                 if (sentence.page > 0) append("[Page ${sentence.page}] ")
@@ -771,7 +773,6 @@ class MainActivity : ComponentActivity() {
                                         playbackService?.playFrom(i)
                                     }.padding(horizontal = 6.dp, vertical = 3.dp),
                                 fontSize = readerFontSize.sp,
-                                color = ComposeColor(0xFFE2E4E9),
                                 fontFamily = FontFamily.Serif,
                                 lineHeight = (readerFontSize * 1.48f).sp
                             )
@@ -781,20 +782,20 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.fillMaxWidth().background(ComposeColor.Black, RectangleShape).padding(top = 6.dp)) {
                     LinearProgressIndicator(
                         progress = { (playbackState.index + 1f) / lines.size.coerceAtLeast(1) },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), color = ComposeColor(0xFF6BB9F0), trackColor = ComposeColor(0xFF2E3238)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), color = ComposeColor(0xFF55A9ED), trackColor = ComposeColor(0xFF303B4A)
                     )
                     Text(formatTimeRemaining(playbackState.estimatedRemainingSeconds), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelSmall)
                     Spacer(Modifier.height(4.dp))
                     val boxShape = RoundedCornerShape(16.dp)
                     if (maxPage > 1) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(0.4f).height(44.dp), contentPadding = PaddingValues(0.dp), border = BorderStroke(1.dp, ComposeColor(0xFF5A606B)), colors = ButtonDefaults.outlinedButtonColors(containerColor = ComposeColor(0xFF282C34), contentColor = ComposeColor(0xFFE2E4E9))) {
+                            OutlinedButton(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(0.4f).height(44.dp), contentPadding = PaddingValues(0.dp), colors = ButtonDefaults.outlinedButtonColors(containerColor = ComposeColor(0xFF111111), contentColor = ComposeColor(0xFFCAD0DA))) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("Page", style = MaterialTheme.typography.labelSmall)
                                     Text("$currentPage/$maxPage", color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
-                            Button(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(1f).height(44.dp), colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF6DBBF2), contentColor = ComposeColor(0xFF0F1E2E))) {
+                            Button(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(1f).height(44.dp), colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF55A9ED), contentColor = ComposeColor(0xFF102C46))) {
                                 Icon(Icons.Filled.ChevronRight, null); Text("Go to page")
                             }
                         }
@@ -804,13 +805,12 @@ class MainActivity : ComponentActivity() {
                         FilledTonalButton(
                             onClick = { pdfViewerPage = currentPage; showPdfViewer = true },
                             enabled = isPdf, shape = boxShape, modifier = Modifier.weight(1f).height(42.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = ComposeColor(0xFF282C34), contentColor = ComposeColor(0xFFE2E4E9)),
-                            border = BorderStroke(1.dp, ComposeColor(0xFF5A606B))
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = ComposeColor(0xFF202B3B), contentColor = ComposeColor(0xFFC5CCD5))
                         ) { Icon(Icons.Filled.Description, null); Spacer(Modifier.width(8.dp)); Text("View original page") }
-                        val small = IconButtonDefaults.filledTonalIconButtonColors(containerColor = ComposeColor(0xFF282C34), contentColor = ComposeColor(0xFFE2E4E9))
+                        val small = IconButtonDefaults.filledTonalIconButtonColors(containerColor = ComposeColor(0xFF151821), contentColor = ComposeColor(0xFFC5CCD5))
                         Box {
                             var sleepMenu by remember { mutableStateOf(false) }
-                            FilledTonalIconButton(onClick = { sleepMenu = true }, shape = boxShape, modifier = Modifier.size(48.dp, 42.dp).border(1.dp, ComposeColor(0xFF5A606B), boxShape), colors = small) { Icon(Icons.Filled.Alarm, "Sleep timer", Modifier.size(22.dp)) }
+                            FilledTonalIconButton(onClick = { sleepMenu = true }, shape = boxShape, modifier = Modifier.size(48.dp, 42.dp), colors = small) { Icon(Icons.Filled.Alarm, "Sleep timer", Modifier.size(22.dp)) }
                             DropdownMenu(expanded = sleepMenu, onDismissRequest = { sleepMenu = false }) {
                                 listOf(10, 15, 30, 60, 0).forEach { mins ->
                                     DropdownMenuItem(
@@ -824,39 +824,39 @@ class MainActivity : ComponentActivity() {
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                                 .putExtra(Intent.EXTRA_TEXT, "${doc.title}\n\n${currentSentence?.text.orEmpty()}")
                             startActivity(Intent.createChooser(send, "Share"))
-                        }, shape = boxShape, modifier = Modifier.size(42.dp).border(1.dp, ComposeColor(0xFF5A606B), boxShape), colors = small) { Icon(Icons.Filled.Share, "Share") }
+                        }, shape = boxShape, modifier = Modifier.size(42.dp), colors = small) { Icon(Icons.Filled.Share, "Share") }
                     }
                     playbackState.sleepTimerRemainingSeconds?.let { Text("Sleep in ${formatCountdown(it)}", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelSmall) }
                     Spacer(Modifier.height(0.dp))
                     HorizontalDivider(thickness = 1.dp, color = ComposeColor(0xFF2B4A66))
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(ComposeColor(0xFF1B2430), RectangleShape)
+                            .background(ComposeColor(0xFF1A2938), RectangleShape)
                             .navigationBarsPadding()
                             .padding(vertical = 14.dp, horizontal = 12.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
                     ) {
                         val on = lines.isNotEmpty()
                         val playerButtonColors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = ComposeColor(0xFF2F3744), contentColor = ComposeColor(0xFFD8DEE9)
+                            containerColor = ComposeColor(0xFF263849), contentColor = ComposeColor(0xFFD6E0EB)
                         )
                         FilledTonalIconButton(onClick = { PlaybackService.start(this@MainActivity); playbackService?.previous() }, enabled = on, modifier = Modifier.size(44.dp), shape = CircleShape, colors = playerButtonColors) { Icon(Icons.Filled.SkipPrevious, "Previous") }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             FilledTonalIconButton(onClick = { playbackService?.skipSeconds(-30) }, enabled = on, modifier = Modifier.size(48.dp), shape = CircleShape, colors = playerButtonColors) { Icon(Icons.Filled.Replay30, "Back 30 seconds") }
                             Spacer(Modifier.height(4.dp))
-                            Text("-30 s", style = MaterialTheme.typography.labelSmall, color = ComposeColor(0xFFD8DEE9))
+                            Text("-30 s", style = MaterialTheme.typography.labelSmall, color = ComposeColor(0xFFB7C0CE))
                         }
                         FilledIconButton(onClick = {
                             if (playbackState.playing) playbackService?.pause()
                             else { PlaybackService.start(this@MainActivity); playbackService?.playFrom(playbackState.index) }
                         }, enabled = on, modifier = Modifier.size(72.dp), shape = CircleShape,
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = ComposeColor(0xFF6DBBF2), contentColor = ComposeColor(0xFF0F1E2E))) {
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = ComposeColor(0xFF55A9ED), contentColor = ComposeColor(0xFF102C46))) {
                             Icon(if (playbackState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play or pause", Modifier.size(36.dp))
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             FilledTonalIconButton(onClick = { playbackService?.skipSeconds(30) }, enabled = on, modifier = Modifier.size(48.dp), shape = CircleShape, colors = playerButtonColors) { Icon(Icons.Filled.Forward30, "Forward 30 seconds") }
                             Spacer(Modifier.height(4.dp))
-                            Text("+30 s", style = MaterialTheme.typography.labelSmall, color = ComposeColor(0xFFD8DEE9))
+                            Text("+30 s", style = MaterialTheme.typography.labelSmall, color = ComposeColor(0xFFB7C0CE))
                         }
                         FilledTonalIconButton(onClick = { PlaybackService.start(this@MainActivity); playbackService?.next() }, enabled = on, modifier = Modifier.size(44.dp), shape = CircleShape, colors = playerButtonColors) { Icon(Icons.Filled.SkipNext, "Next") }
                     }
