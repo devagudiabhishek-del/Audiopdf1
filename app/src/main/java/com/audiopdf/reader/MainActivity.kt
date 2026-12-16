@@ -475,7 +475,7 @@ class MainActivity : ComponentActivity() {
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val teal = FilterChipDefaults.filterChipColors(selectedContainerColor = ComposeColor(0xFF087E73), selectedLabelColor = ComposeColor.White)
+                    val teal = FilterChipDefaults.filterChipColors(selectedContainerColor = ComposeColor(0xFF008F80), selectedLabelColor = ComposeColor.White)
                     FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder.isBlank(), onClick = { selectedFolder = "" }, label = { Text("All") })
                     FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder == "__unfiled__", onClick = { selectedFolder = "__unfiled__" }, label = { Text("Unfiled") })
                     folderList.forEach { folder -> FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
@@ -484,7 +484,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = searchQuery, onValueChange = { searchQuery = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    placeholder = { Text("Search documents", fontFamily = FontFamily.Serif, fontSize = 18.sp) }, leadingIcon = { Text("⌕", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) },
+                    placeholder = { Text("Search documents", fontFamily = FontFamily.Serif, fontSize = 18.sp) }, leadingIcon = { Text("⌕", modifier = Modifier.graphicsLayer(rotationZ = -35f), fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) },
                     shape = RoundedCornerShape(18.dp)
                 )
                 val visibleFiles = files.filter {
@@ -637,7 +637,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(44.dp),
                     enabled = openingTitle == null,
                     shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF202B3B), contentColor = ComposeColor(0xFFC5CCD5))
+                    colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF008F80), contentColor = ComposeColor(0xFFC9F0E9))
                 ) {
                     Text("⎘  Paste from Clipboard")
                 }
@@ -775,7 +775,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).padding(12.dp)) {
+                    Column(Modifier.fillMaxWidth().background(ComposeColor(0xFF0D0F12), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).padding(top = 12.dp, start = 12.dp, end = 12.dp, bottom = 0.dp)) {
                     LinearProgressIndicator(
                         progress = { (playbackState.index + 1f) / lines.size.coerceAtLeast(1) },
                         modifier = Modifier.fillMaxWidth(), trackColor = ComposeColor(0xFF303B4A)
@@ -785,25 +785,25 @@ class MainActivity : ComponentActivity() {
                     val boxShape = RoundedCornerShape(16.dp)
                     if (maxPage > 1) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(0.4f).height(60.dp), contentPadding = PaddingValues(0.dp)) {
+                            OutlinedButton(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(0.4f).height(60.dp), contentPadding = PaddingValues(0.dp), colors = ButtonDefaults.outlinedButtonColors(containerColor = ComposeColor(0xFF151821), contentColor = ComposeColor(0xFFCAD0DA))) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("Page", style = MaterialTheme.typography.labelSmall)
                                     Text("$currentPage/$maxPage", color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
-                            Button(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(1f).height(60.dp)) {
+                            Button(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(1f).height(60.dp), colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF55A9ED), contentColor = ComposeColor(0xFF102C46))) {
                                 Icon(Icons.Filled.ChevronRight, null); Text("Go to page")
                             }
                         }
                         Spacer(Modifier.height(8.dp))
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         FilledTonalButton(
                             onClick = { pdfViewerPage = currentPage; showPdfViewer = true },
                             enabled = isPdf, shape = boxShape, modifier = Modifier.weight(1f).height(54.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(containerColor = ComposeColor(0xFF202B3B), contentColor = ComposeColor(0xFFC5CCD5))
                         ) { Icon(Icons.Filled.Description, null); Spacer(Modifier.width(8.dp)); Text("View original page") }
-                        val small = IconButtonDefaults.filledTonalIconButtonColors(containerColor = ComposeColor(0xFF111D2B), contentColor = ComposeColor(0xFFC5CCD5))
+                        val small = IconButtonDefaults.filledTonalIconButtonColors(containerColor = ComposeColor(0xFF151821), contentColor = ComposeColor(0xFFC5CCD5))
                         Box {
                             var sleepMenu by remember { mutableStateOf(false) }
                             FilledTonalIconButton(onClick = { sleepMenu = true }, shape = boxShape, modifier = Modifier.size(76.dp, 54.dp), colors = small) { Icon(Icons.Filled.Alarm, "Sleep timer", Modifier.size(26.dp)) }
@@ -823,9 +823,9 @@ class MainActivity : ComponentActivity() {
                         }, shape = boxShape, modifier = Modifier.size(54.dp), colors = small) { Icon(Icons.Filled.Share, "Share") }
                     }
                     playbackState.sleepTimerRemainingSeconds?.let { Text("Sleep in ${formatCountdown(it)}", style = MaterialTheme.typography.labelSmall) }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(0.dp))
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        Modifier.fillMaxWidth().background(ComposeColor(0xFF1A2938), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).padding(vertical = 18.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
                     ) {
                         val on = lines.isNotEmpty()
@@ -868,9 +868,6 @@ class MainActivity : ComponentActivity() {
                     }
                     if (showReaderSettings) AlertDialog(
                         onDismissRequest = { showReaderSettings = false },
-                        containerColor = ComposeColor(0xFF1B2939),
-                        titleContentColor = ComposeColor(0xFFE9EFF6),
-                        textContentColor = ComposeColor(0xFFC3CCD8),
                         shape = RoundedCornerShape(28.dp),
                         title = { Text("Settings", fontFamily = FontFamily.Serif, fontSize = 29.sp) },
                         text = {
