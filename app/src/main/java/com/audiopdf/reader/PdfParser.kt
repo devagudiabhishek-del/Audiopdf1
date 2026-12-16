@@ -114,9 +114,32 @@ class PdfParser(private val applicationContext: Context) : DocumentParser {
                 .map { it.copy(text = it.text.trim()) }
                 .filter { it.text.isNotBlank() }
 
-            totalPages to lines
+            totalPages to removeHeadersAndFooters(lines)
         }
     }
+
+    /** Drops page numbers, and text repeated at the top or bottom of many pages. */
+    private fun removeHeadersAndFooters(lines: List<PositionedLine>): List<PositionedLine> {
+        val pages = lines.groupBy { it.page }.values
+        fun edges(page: List<PositionedLine>) = page.take(2) + page.takeLast(2)
+        // "Report 3" and "Report 4" are the same header. Chapter numbers are not.
+        fun key(text: String): String {
+            val lower = text.lowercase()
+            return if (Regex("^(chapter|section|part)\\b").containsMatchIn(lower)) lower
+            else lower.replace(Regex("\\d+"), "#")
+        }
+        val counts = pages.flatMap { page -> edges(page).map { key(it.text) }.distinct() }
+            .groupingBy { it }.eachCount()
+        val needed = max(3, pages.size / 3)
+        val unwanted = pages.flatMap { page ->
+            edges(page).filter { isPageNumber(it.text) || (counts[key(it.text)] ?: 0) >= needed }
+        }.toSet()
+        return lines.filterNot { it in unwanted }
+    }
+
+    private fun isPageNumber(text: String): Boolean =
+        Regex("^[-–—|\\s]*(page\\s*)?\\d{1,4}(\\s*(of|/)\\s*\\d{1,4})?[-–—|\\s]*$", RegexOption.IGNORE_CASE)
+            .matches(text.trim())
 
     private suspend fun ocrPages(
         file: File,
@@ -163,7 +186,7 @@ class PdfParser(private val applicationContext: Context) : DocumentParser {
                                 val visionText = recognizeText(recognizer, image)
                                 visionText.textBlocks
                                     .map { block -> block.text.replace(Regex("\\s+"), " ").trim() }
-                                    .filter { it.isNotEmpty() }
+                                    .filter { it.isNotEmpty() && !isPageNumber(it) }
                             } finally {
                                 bitmap.recycle()
                             }

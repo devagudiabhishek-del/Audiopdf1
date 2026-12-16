@@ -243,7 +243,7 @@ class Speaker(
     private fun speakWithKokoro(run: Int) {
         val list = sentences
         val start = index
-        val queue = ArrayBlockingQueue<Clip>(4)
+        val queue = ArrayBlockingQueue<Clip>(24)
         fun stale() = token.get() != run
 
         // Producer: generates a few pieces ahead to shorten pauses.
@@ -270,8 +270,22 @@ class Speaker(
         // Consumer: plays the sentences and moves the highlight.
         thread {
             try {
+                // Pieces to have ready before starting, or restarting after running out.
+                var waitFor = 3
                 while (!stale()) {
-                    val clip = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                    if (waitFor > 0) {
+                        // A clip without audio marks the end of the document.
+                        if (queue.size < waitFor && queue.none { it.audio == null }) {
+                            Thread.sleep(50)
+                            continue
+                        }
+                        waitFor = 0
+                    }
+                    val clip = queue.poll(100, TimeUnit.MILLISECONDS)
+                    if (clip == null) {
+                        waitFor = 2
+                        continue
+                    }
                     val audio = clip.audio ?: break
                     mainHandler.post {
                         if (!stale() && index != clip.index) {

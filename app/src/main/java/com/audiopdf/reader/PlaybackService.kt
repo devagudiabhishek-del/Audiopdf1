@@ -5,6 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -18,6 +21,9 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.media.AudioAttributesCompat
+import androidx.media.AudioFocusRequestCompat
+import androidx.media.AudioManagerCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +64,40 @@ class PlaybackService : Service() {
     private var sleepTimerJob: Job? = null
 
     private var documentTitle: String = ""
+    private var documentFile: String = ""
+    private var resumeOnFocusGain = false
+
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+
+    // Pause for phone calls and other apps' audio; resume after a short interruption.
+    private val focusRequest: AudioFocusRequestCompat by lazy {
+        AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributesCompat.Builder()
+                    .setUsage(AudioAttributesCompat.USAGE_MEDIA)
+                    .setContentType(AudioAttributesCompat.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener { change ->
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS -> pause()
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (isPlaying) {
+                        // Stay in the foreground so that playback can restart.
+                        resumeOnFocusGain = true
+                        speaker.stop()
+                    }
+                    AudioManager.AUDIOFOCUS_GAIN -> if (resumeOnFocusGain) playFrom(currentIndex)
+                }
+            }
+            .build()
+    }
+
+    // Headphones unplugged or Bluetooth disconnected.
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (isPlaying || resumeOnFocusGain) pause()
+        }
+    }
     private var sentences: List<Sentence> = emptyList()
     private var sentenceDurations: DoubleArray = DoubleArray(0)
     private var suffixRemainingSeconds: LongArray = LongArray(0)
@@ -70,6 +110,10 @@ class PlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        ContextCompat.registerReceiver(
+            this, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AudioPDF::PlaybackWakeLock")
@@ -77,6 +121,10 @@ class PlaybackService : Service() {
         speaker = Speaker(this) { idx, playing ->
             currentIndex = idx
             isPlaying = playing
+            if (documentFile.isNotEmpty() && sentences.isNotEmpty()) {
+                getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).edit()
+                    .putInt("resume_index_$documentFile", idx).apply()
+            }
             if (!playing) {
                 releaseWakeLock()
             }
@@ -126,6 +174,8 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(noisyReceiver)
+        abandonFocus()
         sleepTimerJob?.cancel()
         serviceScope.cancel()
         releaseWakeLock()
@@ -135,7 +185,8 @@ class PlaybackService : Service() {
         super.onDestroy()
     }
 
-    fun loadDocument(title: String, list: List<Sentence>, initialIndex: Int = 0) {
+    fun loadDocument(fileName: String, title: String, list: List<Sentence>, initialIndex: Int = 0) {
+        documentFile = ""
         documentTitle = title
         sentences = list
         sentenceDurations = DoubleArray(list.size) { i -> estimateSentenceSeconds(list[i].text) }
@@ -148,6 +199,7 @@ class PlaybackService : Service() {
 
         currentIndex = if (list.isEmpty()) 0 else initialIndex.coerceIn(list.indices)
         speaker.load(list, currentIndex)
+        documentFile = fileName
         emitState()
         updateMediaSession()
     }
@@ -155,8 +207,15 @@ class PlaybackService : Service() {
     fun playFrom(index: Int) {
         if (sentences.isEmpty()) return
         currentIndex = index.coerceIn(sentences.indices)
-        acquireWakeLock()
+        resumeOnFocusGain = false
+        // Go to the foreground first: Android 15 only grants audio focus to foreground apps and services.
         promoteToForeground()
+        if (AudioManagerCompat.requestAudioFocus(audioManager, focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            // Refused, for example during a phone call.
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+            return
+        }
+        acquireWakeLock()
         speaker.playFrom(currentIndex)
     }
 
@@ -218,10 +277,16 @@ class PlaybackService : Service() {
     }
 
     fun pause() {
+        abandonFocus()
         speaker.stop()
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
         updateNotification()
+    }
+
+    private fun abandonFocus() {
+        resumeOnFocusGain = false
+        AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest)
     }
 
     fun next() {
@@ -238,7 +303,9 @@ class PlaybackService : Service() {
 
     fun stopPlaybackAndService() {
         setSleepTimer(null)
+        abandonFocus()
         speaker.stop()
+        documentFile = ""
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()

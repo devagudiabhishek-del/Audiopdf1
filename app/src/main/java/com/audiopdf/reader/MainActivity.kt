@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
@@ -443,7 +444,7 @@ class MainActivity : ComponentActivity() {
                     } else 0
                     saveResumeIndex(file.name, resumeIndex)
                     lastOpenedFileName = file.name
-                    playbackService?.loadDocument(document.title, allSentences, resumeIndex)
+                    playbackService?.loadDocument(file.name, document.title, allSentences, resumeIndex)
                     openFile = file
                     open = document
                 } catch (_: CancellationException) {
@@ -729,7 +730,8 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     BackHandler { close() }
-                    Row(Modifier.fillMaxWidth().height(44.dp).background(ComposeColor(0xFF263849)), verticalAlignment = Alignment.CenterVertically) {
+                    val darkReader = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    Row(Modifier.fillMaxWidth().height(44.dp).background(MaterialTheme.colorScheme.primaryContainer), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = close) { Icon(Icons.Filled.ArrowBack, "Back") }
                         Text(doc.title, Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 2,
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -745,9 +747,9 @@ class MainActivity : ComponentActivity() {
                             else bookmarks + Bookmark(idx, currentPage, currentSentence?.text?.take(60).orEmpty())
                             bookmarks = updated.sortedBy { it.index }
                             saveBookmarks(fileName, bookmarks)
-                        }) { Icon(if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (isBookmarked) "Remove bookmark" else "Bookmark", tint = ComposeColor(0xFFD6E0EB)) }
-                        IconButton(onClick = { showBookmarksDialog = true }) { Icon(Icons.Filled.Bookmarks, "Bookmarks (${bookmarks.size})", tint = ComposeColor(0xFFD6E0EB)) }
-                        IconButton(onClick = { showChaptersDialog = true }) { Icon(Icons.Filled.MenuBook, "Chapters", tint = ComposeColor(0xFFD6E0EB)) }
+                        }) { Icon(if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (isBookmarked) "Remove bookmark" else "Bookmark", tint = MaterialTheme.colorScheme.onBackground) }
+                        IconButton(onClick = { showBookmarksDialog = true }) { Icon(Icons.Filled.Bookmarks, "Bookmarks (${bookmarks.size})", tint = MaterialTheme.colorScheme.onBackground) }
+                        IconButton(onClick = { showChaptersDialog = true }) { Icon(Icons.Filled.MenuBook, "Chapters", tint = MaterialTheme.colorScheme.onBackground) }
                     }
 
                     val state = rememberLazyListState()
@@ -756,11 +758,15 @@ class MainActivity : ComponentActivity() {
                             state.animateScrollToItem(playbackState.index.coerceIn(lines.indices))
                         }
                     }
-                    LazyColumn(Modifier.weight(1f).background(ComposeColor(0xFF101010)), state) {
+                    LazyColumn(Modifier.weight(1f).background(if (darkReader) ComposeColor(0xFF101010) else ComposeColor.White), state) {
                         itemsIndexed(lines) { i, sentence ->
                             val isCurrent = i == playbackState.index
                             val hasMark = bookmarks.any { it.index == i }
-                            val color = if (isCurrent) ComposeColor(0xFF242424) else ComposeColor(0xFF101010)
+                            val color = when {
+                                isCurrent -> if (darkReader) ComposeColor(0xFF242424) else MaterialTheme.colorScheme.primaryContainer
+                                darkReader -> ComposeColor(0xFF101010)
+                                else -> ComposeColor.White
+                            }
                             val prefix = buildString {
                                 if (hasMark) append("[★] ")
                                 if (sentence.page > 0) append("[Page ${sentence.page}] ")
@@ -779,6 +785,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    CompositionLocalProvider(LocalContentColor provides ComposeColor(0xFFE7ECF3)) {
                     Column(Modifier.fillMaxWidth().background(ComposeColor.Black, RectangleShape).padding(top = 6.dp)) {
                     LinearProgressIndicator(
                         progress = { (playbackState.index + 1f) / lines.size.coerceAtLeast(1) },
@@ -792,7 +799,7 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(0.4f).height(44.dp), contentPadding = PaddingValues(0.dp), colors = ButtonDefaults.outlinedButtonColors(containerColor = ComposeColor(0xFF111111), contentColor = ComposeColor(0xFFCAD0DA))) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("Page", style = MaterialTheme.typography.labelSmall)
-                                    Text("$currentPage/$maxPage", color = MaterialTheme.colorScheme.onSurface)
+                                    Text("$currentPage/$maxPage")
                                 }
                             }
                             Button(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(1f).height(44.dp), colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF55A9ED), contentColor = ComposeColor(0xFF102C46))) {
@@ -859,6 +866,7 @@ class MainActivity : ComponentActivity() {
                             Text("+30 s", style = MaterialTheme.typography.labelSmall, color = ComposeColor(0xFFB7C0CE))
                         }
                         FilledTonalIconButton(onClick = { PlaybackService.start(this@MainActivity); playbackService?.next() }, enabled = on, modifier = Modifier.size(44.dp), shape = CircleShape, colors = playerButtonColors) { Icon(Icons.Filled.SkipNext, "Next") }
+                    }
                     }
                     }
 
