@@ -481,6 +481,7 @@ class MainActivity : ComponentActivity() {
                     folderList.forEach { folder -> FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
                     TextButton(onClick = { folderDialog = true }) { Text("＋ Folders") }
                 }
+                Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = searchQuery, onValueChange = { searchQuery = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("Search documents", fontFamily = FontFamily.Serif, fontSize = 18.sp) }, leadingIcon = { Text("⌕", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) },
@@ -527,6 +528,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                Spacer(Modifier.height(14.dp))
                 LazyColumn(Modifier.weight(1f)) {
                     itemsIndexed(visibleFiles) { _, file ->
                         val savedPos = loadResumeIndex(file.name)
@@ -623,7 +625,7 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     },
-                    modifier = Modifier.fillMaxWidth().height(57.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(46.dp),
                     enabled = !importing && openingTitle == null,
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF55A9ED), contentColor = ComposeColor(0xFF142B46)),
@@ -632,7 +634,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { message = paste(selectedFolder.takeUnless { it == "__unfiled__" }.orEmpty()); files = saved() },
-                    modifier = Modifier.fillMaxWidth().height(53.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(44.dp),
                     enabled = openingTitle == null,
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF008F80), contentColor = ComposeColor(0xFFC9F0E9))
