@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
                 primaryContainer = ComposeColor(0xFF2B4A66), secondaryContainer = ComposeColor(0xFF243044), onSecondaryContainer = ComposeColor(0xFFB7C0CE),
                 surfaceContainer = ComposeColor(0xFF172536), surfaceContainerHigh = ComposeColor(0xFF1D2B3B), surfaceVariant = ComposeColor(0xFF151D2B), secondary = ComposeColor(0xFF00A391),
                 background = ComposeColor(0xFF101116), surface = ComposeColor(0xFF1B2432),
-                surfaceVariant = ComposeColor(0xFF202A39), onSurface = ComposeColor(0xFFE7ECF3)
+                onSurface = ComposeColor(0xFFE7ECF3)
             ) else lightColorScheme(
                 primary = ComposeColor(0xFF267FCC), primaryContainer = ComposeColor(0xFFCBE3F8),
                 secondaryContainer = ComposeColor(0xFFDCE6F2), secondary = ComposeColor(0xFF008577),
