@@ -39,6 +39,22 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,11 +166,14 @@ class MainActivity : ComponentActivity() {
             var themeChoice by remember { mutableIntStateOf(prefs.getInt("theme_choice", -1)) }
             val dark = if (themeChoice < 0) isSystemInDarkTheme() else themeChoice == 1
             val scheme = if (dark) darkColorScheme(
-                primary = ComposeColor(0xFF5BAEF0), secondary = ComposeColor(0xFF00A391),
-                background = ComposeColor(0xFF0E1015), surface = ComposeColor(0xFF1B2432),
+                primary = ComposeColor(0xFF55A9ED), onPrimary = ComposeColor(0xFF142B46),
+                primaryContainer = ComposeColor(0xFF2B4A66), secondaryContainer = ComposeColor(0xFF243044), onSecondaryContainer = ComposeColor(0xFFB7C0CE),
+                surfaceContainer = ComposeColor(0xFF172536), surfaceContainerHigh = ComposeColor(0xFF1D2B3B), surfaceVariant = ComposeColor(0xFF151D2B), secondary = ComposeColor(0xFF00A391),
+                background = ComposeColor(0xFF101116), surface = ComposeColor(0xFF1B2432),
                 surfaceVariant = ComposeColor(0xFF202A39), onSurface = ComposeColor(0xFFE7ECF3)
             ) else lightColorScheme(
-                primary = ComposeColor(0xFF267FCC), secondary = ComposeColor(0xFF008577),
+                primary = ComposeColor(0xFF267FCC), primaryContainer = ComposeColor(0xFFCBE3F8),
+                secondaryContainer = ComposeColor(0xFFDCE6F2), secondary = ComposeColor(0xFF008577),
                 background = ComposeColor(0xFFF3F6FA), surface = ComposeColor(0xFFFFFFFF),
                 surfaceVariant = ComposeColor(0xFFE9EFF6)
             )
@@ -343,6 +362,7 @@ class MainActivity : ComponentActivity() {
         var folderDialog by remember { mutableStateOf(false) }
         var newFolderName by remember { mutableStateOf("") }
         var moveFile by remember { mutableStateOf<File?>(null) }
+        var deleteFile by remember { mutableStateOf<File?>(null) }
         var voiceId by remember { mutableIntStateOf(prefs.getInt("voice_id", DEFAULT_VOICE)) }
         var speechRate by remember { mutableFloatStateOf(prefs.getFloat("speech_rate", 1f).coerceIn(0.5f, 2f)) }
         var readerFontSize by remember { mutableIntStateOf(prefs.getInt("reader_font_size", 20).coerceIn(16, 28)) }
@@ -452,9 +472,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = selectedFolder.isBlank(), onClick = { selectedFolder = "" }, label = { Text("All") })
-                    FilterChip(selected = selectedFolder == "__unfiled__", onClick = { selectedFolder = "__unfiled__" }, label = { Text("Unfiled") })
-                    folderList.forEach { folder -> FilterChip(selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
+                    val teal = FilterChipDefaults.filterChipColors(selectedContainerColor = ComposeColor(0xFF008F80), selectedLabelColor = ComposeColor.White)
+                    FilterChip(colors = teal, shape = RoundedCornerShape(14.dp), modifier = Modifier.height(56.dp).widthIn(min = 90.dp), selected = selectedFolder.isBlank(), onClick = { selectedFolder = "" }, label = { Text("All") })
+                    FilterChip(colors = teal, shape = RoundedCornerShape(14.dp), modifier = Modifier.height(56.dp).widthIn(min = 90.dp), selected = selectedFolder == "__unfiled__", onClick = { selectedFolder = "__unfiled__" }, label = { Text("Unfiled") })
+                    folderList.forEach { folder -> FilterChip(colors = teal, shape = RoundedCornerShape(14.dp), modifier = Modifier.height(56.dp).widthIn(min = 90.dp), selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
                     TextButton(onClick = { folderDialog = true }) { Text("＋ Folders") }
                 }
                 OutlinedTextField(
@@ -531,15 +552,10 @@ class MainActivity : ComponentActivity() {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 TextButton(onClick = { moveFile = file }, enabled = openingTitle == null, contentPadding = PaddingValues(2.dp)) { Text("⋮", fontSize = 22.sp) }
                                 TextButton(
-                                onClick = {
-                                    file.delete()
-                                    clearFileMetadata(file.name)
-                                    lastOpenedFileName = getLastOpenedFileName()
-                                    files = saved()
-                                },
+                                onClick = { deleteFile = file },
                                 enabled = openingTitle == null,
                                 contentPadding = PaddingValues(2.dp)
-                            ) { TrashIcon(Modifier.size(22.dp)) }
+                            ) { TrashIcon(Modifier.size(26.dp)) }
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -601,11 +617,11 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().height(66.dp),
                     enabled = !importing && openingTitle == null,
                     shape = RoundedCornerShape(24.dp),
-                    contentPadding = PaddingValues(vertical = 20.dp)
-                    ) { Text(if (importing) "Importing…" else "⬆   Import Document") }
+                    contentPadding = PaddingValues(0.dp)
+                    ) { Icon(Icons.Filled.FileUpload, null); Spacer(Modifier.width(10.dp)); Text(if (importing) "Importing…" else "Import Document") }
                 Spacer(Modifier.height(8.dp))
                 TextButton(
                     onClick = { message = paste(selectedFolder.takeUnless { it == "__unfiled__" }.orEmpty()); files = saved() },
@@ -614,6 +630,18 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Text("⎘  Paste from clipboard")
                 }
+                deleteFile?.let { file -> AlertDialog(
+                    onDismissRequest = { deleteFile = null },
+                    title = { Text("Delete document?") }, text = { Text(title(file)) },
+                    confirmButton = { TextButton(onClick = {
+                        file.delete()
+                        clearFileMetadata(file.name)
+                        lastOpenedFileName = getLastOpenedFileName()
+                        files = saved()
+                        deleteFile = null
+                    }) { Text("Delete") } },
+                    dismissButton = { TextButton(onClick = { deleteFile = null }) { Text("Cancel") } }
+                ) }
                 if (folderDialog) AlertDialog(
                     onDismissRequest = { folderDialog = false }, title = { Text("New folder") },
                     text = { OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("Folder name") }, singleLine = true) },
@@ -685,54 +713,26 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     BackHandler { close() }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TextButton(close) { Text("Back") }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val isBookmarked = bookmarks.any { it.index == playbackState.index }
-                            TextButton(
-                                onClick = {
-                                    val fileName = currentFile?.name ?: return@TextButton
-                                    val idx = playbackState.index
-                                    val updated = if (isBookmarked) {
-                                        bookmarks.filterNot { it.index == idx }
-                                    } else {
-                                        val snippet = currentSentence?.text?.take(60).orEmpty()
-                                        bookmarks + Bookmark(idx, currentPage, snippet)
-                                    }
-                                    bookmarks = updated.sortedBy { it.index }
-                                    saveBookmarks(fileName, bookmarks)
-                                },
-                                enabled = lines.isNotEmpty()
-                            ) {
-                                Text(if (isBookmarked) "Bookmarked" else "Bookmark")
-                            }
-                            TextButton(onClick = { showBookmarksDialog = true }) {
-                                Text("Marks (${bookmarks.size})")
-                            }
-                            if (isPdf) {
-                                TextButton(
-                                    onClick = {
-                                        pdfViewerPage = currentPage
-                                        showPdfViewer = true
-                                    }
-                                ) {
-                                    Text("PDF View")
-                                }
-                            }
-                            TextButton(onClick = { showReaderSettings = true }) { Text("☷") }
-                        }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = close) { Icon(Icons.Filled.ArrowBack, "Back") }
+                        Text(doc.title, Modifier.weight(1f), textAlign = TextAlign.Center, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        Button(onClick = { showReaderSettings = true }, modifier = Modifier.size(76.dp, 48.dp), contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF087DBF))) { Icon(Icons.Filled.Tune, "Settings") }
                     }
-
-                    Text(
-                        doc.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        val isBookmarked = bookmarks.any { it.index == playbackState.index }
+                        TextButton(enabled = lines.isNotEmpty(), onClick = {
+                            val fileName = currentFile?.name ?: return@TextButton
+                            val idx = playbackState.index
+                            val updated = if (isBookmarked) bookmarks.filterNot { it.index == idx }
+                            else bookmarks + Bookmark(idx, currentPage, currentSentence?.text?.take(60).orEmpty())
+                            bookmarks = updated.sortedBy { it.index }
+                            saveBookmarks(fileName, bookmarks)
+                        }) { Text(if (isBookmarked) "Bookmarked" else "Bookmark") }
+                        TextButton(onClick = { showBookmarksDialog = true }) { Text("Marks (${bookmarks.size})") }
+                        TextButton(onClick = { showChaptersDialog = true }) { Text("Chapters") }
+                    }
 
                     val state = rememberLazyListState()
                     LaunchedEffect(playbackState.index) {
@@ -764,173 +764,118 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Page sliding & Go to page (when document has page numbers)
-                    if (maxPage > 1) {
-                        var sliderPage by remember(currentPage) { mutableFloatStateOf(currentPage.toFloat()) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showGoToPageDialog = true }) {
-                                Text("Page ${sliderPage.roundToInt()} / $maxPage")
-                            }
-                            Slider(
-                                value = sliderPage,
-                                onValueChange = { sliderPage = it },
-                                onValueChangeFinished = {
-                                    val targetPage = sliderPage.roundToInt().coerceIn(1, maxPage)
-                                    val targetIdx = lines.indexOfFirst { it.page >= targetPage }
-                                        .let { if (it >= 0) it else lines.lastIndex }
-                                    if (targetIdx >= 0) {
-                                        playbackService?.seekTo(targetIdx)
-                                    }
-                                },
-                                valueRange = 1f..maxPage.toFloat(),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    // Current chapter progress bar + Chapters sheet trigger
-                    currentChapter?.let { ch ->
-                        val chCount = (ch.endIndex - ch.startIndex + 1).coerceAtLeast(1)
-                        val chPos = (playbackState.index - ch.startIndex + 1).coerceIn(1, chCount)
-                        val chFraction = chPos.toFloat() / chCount
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showChaptersDialog = true }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                "${ch.title} (${(chFraction * 100).roundToInt()}%)",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                "Chapters",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { chFraction },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(4.dp))
-                    }
-
-                    // Overall document progress & time remaining
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            if (lines.isNotEmpty()) "Part ${playbackState.index + 1} / ${lines.size}" else "0 / 0",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                        Text(
-                            formatTimeRemaining(playbackState.estimatedRemainingSeconds),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).padding(12.dp)) {
                     LinearProgressIndicator(
                         progress = { (playbackState.index + 1f) / lines.size.coerceAtLeast(1) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(), trackColor = ComposeColor(0xFF303B4A)
                     )
+                    Text(formatTimeRemaining(playbackState.estimatedRemainingSeconds), style = MaterialTheme.typography.labelSmall)
                     Spacer(Modifier.height(8.dp))
-
-                    // Playback controls: Prev, -30s, Play/Pause, +30s, Next
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp)).padding(vertical = 10.dp, horizontal = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                PlaybackService.start(this@MainActivity)
-                                playbackService?.previous()
-                            },
-                            enabled = lines.isNotEmpty(),
-                            modifier = Modifier.size(48.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
-                        ) { Text("|◀") }
-                        OutlinedButton(
-                            onClick = {
-                                playbackService?.skipSeconds(-30)
-                            },
-                            enabled = lines.isNotEmpty(),
-                            modifier = Modifier.size(52.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
-                        ) { Text("↶30", fontSize = 12.sp) }
-                        Button(
-                            onClick = {
-                                if (playbackState.playing) {
-                                    playbackService?.pause()
-                                } else {
-                                    PlaybackService.start(this@MainActivity)
-                                    playbackService?.playFrom(playbackState.index)
+                    val boxShape = RoundedCornerShape(16.dp)
+                    if (maxPage > 1) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(0.4f).height(60.dp), contentPadding = PaddingValues(0.dp)) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Page", style = MaterialTheme.typography.labelSmall)
+                                    Text("$currentPage/$maxPage", color = MaterialTheme.colorScheme.onSurface)
                                 }
-                            },
-                            enabled = lines.isNotEmpty(),
-                            modifier = Modifier.size(64.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
-                        ) { Text(if (playbackState.playing) "Ⅱ" else "▶", fontSize = 22.sp) }
-                        OutlinedButton(
-                            onClick = {
-                                playbackService?.skipSeconds(30)
-                            },
-                            enabled = lines.isNotEmpty(),
-                            modifier = Modifier.size(52.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
-                        ) { Text("↷30", fontSize = 12.sp) }
-                        OutlinedButton(
-                            onClick = {
-                                PlaybackService.start(this@MainActivity)
-                                playbackService?.next()
-                            },
-                            enabled = lines.isNotEmpty(),
-                            modifier = Modifier.size(48.dp), shape = CircleShape, contentPadding = PaddingValues(0.dp)
-                        ) { Text("▶|") }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val remaining = playbackState.sleepTimerRemainingSeconds
-                        Text(
-                            if (remaining != null) "Sleep ${formatCountdown(remaining)}" else "Sleep:",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        val timerOptions = listOf(10, 15, 30, 60)
-                        timerOptions.forEach { mins ->
-                            val selected = playbackState.sleepTimerMinutes == mins
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    playbackService?.setSleepTimer(if (selected) null else mins)
-                                },
-                                label = { Text("${mins}m") }
-                            )
+                            }
+                            Button(onClick = { showGoToPageDialog = true }, shape = boxShape, modifier = Modifier.weight(1f).height(60.dp)) {
+                                Icon(Icons.Filled.ChevronRight, null); Text("Go to page")
+                            }
                         }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { pdfViewerPage = currentPage; showPdfViewer = true },
+                            enabled = isPdf, shape = boxShape, modifier = Modifier.weight(1f).height(54.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = ComposeColor(0xFF202B3B), contentColor = ComposeColor(0xFFC5CCD5))
+                        ) { Icon(Icons.Filled.Description, null); Spacer(Modifier.width(8.dp)); Text("View original page") }
+                        val small = IconButtonDefaults.filledTonalIconButtonColors(containerColor = ComposeColor(0xFF111D2B), contentColor = ComposeColor(0xFFC5CCD5))
+                        Box {
+                            var sleepMenu by remember { mutableStateOf(false) }
+                            FilledTonalIconButton(onClick = { sleepMenu = true }, shape = boxShape, modifier = Modifier.size(76.dp, 54.dp), colors = small) { Icon(Icons.Filled.Alarm, "Sleep timer", Modifier.size(26.dp)) }
+                            DropdownMenu(expanded = sleepMenu, onDismissRequest = { sleepMenu = false }) {
+                                listOf(10, 15, 30, 60, 0).forEach { mins ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (mins == 0) "Timer off" else "$mins minutes") },
+                                        onClick = { playbackService?.setSleepTimer(mins.takeIf { it > 0 }); sleepMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                        FilledTonalIconButton(onClick = {
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, "${doc.title}\n\n${currentSentence?.text.orEmpty()}")
+                            startActivity(Intent.createChooser(send, "Share"))
+                        }, shape = boxShape, modifier = Modifier.size(54.dp), colors = small) { Icon(Icons.Filled.Share, "Share") }
+                    }
+                    playbackState.sleepTimerRemainingSeconds?.let { Text("Sleep in ${formatCountdown(it)}", style = MaterialTheme.typography.labelSmall) }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val on = lines.isNotEmpty()
+                        FilledTonalIconButton(onClick = { PlaybackService.start(this@MainActivity); playbackService?.previous() }, enabled = on) { Icon(Icons.Filled.SkipPrevious, "Previous") }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledTonalIconButton(onClick = { playbackService?.skipSeconds(-30) }, enabled = on, modifier = Modifier.size(52.dp)) { Icon(Icons.Filled.Replay30, "Back 30 seconds") }
+                            Text("-30 s", style = MaterialTheme.typography.labelSmall)
+                        }
+                        FilledIconButton(onClick = {
+                            if (playbackState.playing) playbackService?.pause()
+                            else { PlaybackService.start(this@MainActivity); playbackService?.playFrom(playbackState.index) }
+                        }, enabled = on, modifier = Modifier.size(72.dp)) {
+                            Icon(if (playbackState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play or pause", Modifier.size(36.dp))
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledTonalIconButton(onClick = { playbackService?.skipSeconds(30) }, enabled = on, modifier = Modifier.size(52.dp)) { Icon(Icons.Filled.Forward30, "Forward 30 seconds") }
+                            Text("+30 s", style = MaterialTheme.typography.labelSmall)
+                        }
+                        FilledTonalIconButton(onClick = { PlaybackService.start(this@MainActivity); playbackService?.next() }, enabled = on) { Icon(Icons.Filled.SkipNext, "Next") }
+                    }
                     }
 
+                    var version by remember { mutableIntStateOf(0) }
+                    var before by remember { mutableStateOf(emptyMap<String, Any?>()) }
+                    LaunchedEffect(showReaderSettings) { if (showReaderSettings) before = prefs.all.toMap() }
+                    // Writes a set of setting values and applies them to the screen and the voice.
+                    fun apply(values: Map<String, Any?>) {
+                        voiceId = values["voice_id"] as? Int ?: DEFAULT_VOICE
+                        speechRate = values["speech_rate"] as? Float ?: 1f
+                        readerFontSize = values["reader_font_size"] as? Int ?: 20
+                        prefs.edit().putFloat("speech_rate", speechRate).putInt("reader_font_size", readerFontSize)
+                            .putFloat("pitch", values["pitch"] as? Float ?: 1f)
+                            .putBoolean("skip_numbers", values["skip_numbers"] as? Boolean ?: false)
+                            .putBoolean("skip_captions", values["skip_captions"] as? Boolean ?: false).apply()
+                        prefs.edit().putInt("voice_id", voiceId).apply()
+                        playbackService?.setSpeechRate(speechRate)
+                        playbackService?.setVoice(voiceId)
+                        onTheme(values["theme_choice"] as? Int ?: -1)
+                        version++
+                    }
                     if (showReaderSettings) AlertDialog(
                         onDismissRequest = { showReaderSettings = false },
-                        title = { Text("Reading settings", fontFamily = FontFamily.Serif) },
+                        shape = RoundedCornerShape(28.dp),
+                        title = { Text("Settings", fontFamily = FontFamily.Serif, fontSize = 29.sp) },
                         text = {
+                            key(version) {
                             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Voice")
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    VOICES.forEach { (label, id) ->
-                                        FilterChip(
-                                            selected = voiceId == id,
-                                            onClick = { voiceId = id; prefs.edit().putInt("voice_id", id).apply(); playbackService?.setVoice(id) },
-                                            label = { Text(label) }
-                                        )
+                                Box {
+                                    var voiceMenu by remember { mutableStateOf(false) }
+                                    OutlinedButton(onClick = { voiceMenu = true }, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().height(64.dp),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, ComposeColor(0xFF566579))) {
+                                        Text(VOICES.firstOrNull { it.second == voiceId }?.first ?: "Phone voice", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+                                        Icon(Icons.Filled.ArrowDropDown, null)
+                                    }
+                                    DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
+                                        VOICES.forEach { (label, id) ->
+                                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                                voiceId = id; prefs.edit().putInt("voice_id", id).apply(); playbackService?.setVoice(id); voiceMenu = false
+                                            })
+                                        }
                                     }
                                 }
                                 Text("Reading speed   ${"%.1f".format(speechRate)}×")
@@ -938,37 +883,43 @@ class MainActivity : ComponentActivity() {
                                     value = speechRate,
                                     onValueChange = { value -> speechRate = value; prefs.edit().putFloat("speech_rate", value).apply(); playbackService?.setSpeechRate(value) },
                                     valueRange = 0.5f..2f,
-                                    steps = 14
+                                    steps = 14,
+                                    colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant)
                                 )
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("0.5×", style = MaterialTheme.typography.labelSmall)
                                     Text("1.0×", style = MaterialTheme.typography.labelSmall)
                                     Text("2.0×", style = MaterialTheme.typography.labelSmall)
                                 }
-                                Spacer(Modifier.height(4.dp))
+                                var pitch by remember { mutableFloatStateOf(prefs.getFloat("pitch", 1f)) }
+                                Text("Pitch")
+                                Slider(value = pitch, onValueChange = { pitch = it; prefs.edit().putFloat("pitch", it).apply() }, valueRange = 0.5f..1.5f, steps = 9,
+                                    colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant))
                                 Text("Text size")
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    listOf(16, 20, 24, 28).forEachIndexed { i, size ->
-                                        FilterChip(
-                                            selected = readerFontSize == size,
-                                            onClick = { readerFontSize = size; prefs.edit().putInt("reader_font_size", size).apply() },
-                                            label = { Text(listOf("Small", "Medium", "Large", "XL")[i]) }
-                                        )
-                                    }
+                                val sizes = listOf(16, 20, 24, 28)
+                                Segmented(listOf("Small", "Medium", "Large", "Extra Large"), sizes.indexOf(readerFontSize), preview = true) {
+                                    readerFontSize = sizes[it]; prefs.edit().putInt("reader_font_size", sizes[it]).apply()
                                 }
                                 Text("Appearance")
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf("System" to -1, "Light" to 0, "Dark" to 1).forEach { (label, value) ->
-                                        FilterChip(selected = prefs.getInt("theme_choice", -1) == value, onClick = { onTheme(value) }, label = { Text(label) })
-                                    }
+                                Segmented(listOf("System", "Light", "Dark"), prefs.getInt("theme_choice", -1) + 1) { onTheme(it - 1) }
+                                listOf("skip_numbers" to "Skip paragraph numbers", "skip_captions" to "Skip figure and table captions").forEach { (key, label) ->
+                                    var on by remember { mutableStateOf(prefs.getBoolean(key, false)) }
+                                    SwitchRow(label, on) { on = it; prefs.edit().putBoolean(key, it).apply() }
                                 }
                                 OutlinedButton(
                                     onClick = { try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) } },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("Language and voice settings  ›") }
                             }
+                            }
                         },
-                        confirmButton = { TextButton(onClick = { showReaderSettings = false }) { Text("Done") } }
+                        confirmButton = {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                TextButton(onClick = { apply(emptyMap()) }) { Text("Default") }
+                                TextButton(onClick = { apply(before); showReaderSettings = false }) { Text("Cancel") }
+                                TextButton(onClick = { showReaderSettings = false }) { Text("Save") }
+                            }
+                        }
                     )
 
                     if (showGoToPageDialog && maxPage > 1) {

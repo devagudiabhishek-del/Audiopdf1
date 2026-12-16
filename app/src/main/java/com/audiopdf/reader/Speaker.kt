@@ -217,13 +217,27 @@ class Speaker(
         if (usingNeural) speakWithKokoro(run) else speakWithPhone()
     }
 
+    private val prefs = appContext.getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE)
+
+    /** Applies the two "skip" switches to what is spoken. The screen text is unchanged. */
+    private fun spoken(text: String): String {
+        if (prefs.getBoolean("skip_captions", false) &&
+            Regex("^\\s*(figure|fig\\.|table)\\s*\\d+", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        ) return ""
+        if (!prefs.getBoolean("skip_numbers", false)) return text
+        return text.replace(Regex("^\\s*(\\[\\d+\\]|\\(\\d+\\)|\\d+(\\.\\d+)*[.)])\\s+"), "")
+    }
+
     private fun speakWithPhone() {
         if (!ready) {
             pendingPlay = true
             return
         }
         val text = sentences.getOrNull(index)?.text ?: return
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, index.toString())
+        tts?.setPitch(prefs.getFloat("pitch", 1f))
+        val words = spoken(text)
+        if (words.isBlank()) tts?.playSilentUtterance(1L, TextToSpeech.QUEUE_FLUSH, index.toString())
+        else tts?.speak(words, TextToSpeech.QUEUE_FLUSH, null, index.toString())
     }
 
     private fun speakWithKokoro(run: Int) {
@@ -239,7 +253,7 @@ class Speaker(
                     while (!stale() && !queue.offer(clip, 100, TimeUnit.MILLISECONDS)) Unit
                 }
                 for (i in start until list.size) {
-                    for (piece in chunks(list[i].text)) {
+                    for (piece in chunks(spoken(list[i].text))) {
                         val audio = synchronized(engineLock) {
                             if (stale() || released) null
                             else loadEngine().generate(piece, voice, speechRate)
@@ -307,6 +321,7 @@ class Speaker(
             .build()
         try {
             track.write(pcm, 0, pcm.size)
+            track.playbackParams = track.playbackParams.setPitch(prefs.getFloat("pitch", 1f))
             track.play()
             val deadline = System.currentTimeMillis() + pcm.size * 1000L / audio.sampleRate + 1000L
             while (token.get() == run && track.playbackHeadPosition < pcm.size &&
