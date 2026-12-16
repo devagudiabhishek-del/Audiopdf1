@@ -18,6 +18,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -92,7 +94,10 @@ class PdfParser(private val applicationContext: Context) : DocumentParser {
         val ocrByPage = if (pagesNeedingOcr.isEmpty()) {
             emptyMap()
         } else {
-            ocrPages(file, pagesNeedingOcr, totalPages, onProgress)
+            // Scan once, then reuse the saved text.
+            val saved = File(applicationContext.filesDir, "ocr/${file.name}.json")
+            readOcr(saved) ?: ocrPages(file, pagesNeedingOcr, totalPages, onProgress)
+                .also { saveOcr(saved, it) }
         }
 
         return buildDocument(title, totalPages, lines, ocrByPage)
@@ -140,6 +145,27 @@ class PdfParser(private val applicationContext: Context) : DocumentParser {
     private fun isPageNumber(text: String): Boolean =
         Regex("^[-–—|\\s]*(page\\s*)?\\d{1,4}(\\s*(of|/)\\s*\\d{1,4})?[-–—|\\s]*$", RegexOption.IGNORE_CASE)
             .matches(text.trim())
+
+    private fun readOcr(file: File): Map<Int, List<String>>? = try {
+        val json = JSONObject(file.readText())
+        json.keys().asSequence().associate { key ->
+            val blocks = json.getJSONArray(key)
+            key.toInt() to (0 until blocks.length()).map { blocks.getString(it) }
+        }
+    } catch (_: Exception) {
+        null // Not saved yet, or unreadable: scan again.
+    }
+
+    private fun saveOcr(file: File, pages: Map<Int, List<String>>) {
+        try {
+            val json = JSONObject()
+            pages.forEach { (page, blocks) -> json.put(page.toString(), JSONArray(blocks)) }
+            file.parentFile?.mkdirs()
+            file.writeText(json.toString())
+        } catch (_: Exception) {
+            // Saving only speeds up the next opening.
+        }
+    }
 
     private suspend fun ocrPages(
         file: File,

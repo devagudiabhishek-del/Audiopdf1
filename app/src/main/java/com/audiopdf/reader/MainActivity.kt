@@ -283,6 +283,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearFileMetadata(fileName: String) {
+        File(filesDir, "ocr/$fileName.json").delete()
         val editor = prefs.edit()
             .remove("resume_index_$fileName")
             .remove("bookmarks_$fileName")
@@ -769,7 +770,6 @@ class MainActivity : ComponentActivity() {
                             }
                             val prefix = buildString {
                                 if (hasMark) append("[★] ")
-                                if (sentence.page > 0) append("[Page ${sentence.page}] ")
                             }
                             Text(
                                 prefix + sentence.text,
