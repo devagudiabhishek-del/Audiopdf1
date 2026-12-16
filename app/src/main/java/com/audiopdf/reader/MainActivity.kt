@@ -103,7 +103,7 @@ private data class ChapterRange(
 private fun BookLogo(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         drawRoundRect(
-            brush = Brush.linearGradient(listOf(ComposeColor(0xFF176FC1), ComposeColor(0xFF007E74))),
+            brush = Brush.linearGradient(listOf(ComposeColor(0xFF0879C9), ComposeColor(0xFF008F80))),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.22f)
         )
         val sx = size.width / 48f
@@ -125,16 +125,16 @@ private fun BookLogo(modifier: Modifier = Modifier) {
 @Composable
 private fun TrashIcon(modifier: Modifier = Modifier, tint: ComposeColor = MaterialTheme.colorScheme.onSurfaceVariant) {
     Canvas(modifier) {
-        val x1 = size.width * 0.27f
-        val x2 = size.width * 0.73f
-        val top = size.height * 0.28f
-        val bottom = size.height * 0.84f
-        val stroke = size.minDimension * 0.09f
-        drawLine(tint, androidx.compose.ui.geometry.Offset(x1, top), androidx.compose.ui.geometry.Offset(x1 + stroke, bottom), stroke)
-        drawLine(tint, androidx.compose.ui.geometry.Offset(x2, top), androidx.compose.ui.geometry.Offset(x2 - stroke, bottom), stroke)
-        drawLine(tint, androidx.compose.ui.geometry.Offset(x1 + stroke, bottom), androidx.compose.ui.geometry.Offset(x2 - stroke, bottom), stroke)
-        drawLine(tint, androidx.compose.ui.geometry.Offset(size.width * 0.17f, size.height * 0.22f), androidx.compose.ui.geometry.Offset(size.width * 0.83f, size.height * 0.22f), stroke)
-        drawLine(tint, androidx.compose.ui.geometry.Offset(size.width * 0.4f, size.height * 0.12f), androidx.compose.ui.geometry.Offset(size.width * 0.6f, size.height * 0.12f), stroke)
+        val u = size.minDimension / 24f
+        val w = 2f * u
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(
+            tint, androidx.compose.ui.geometry.Offset(x1 * u, y1 * u), androidx.compose.ui.geometry.Offset(x2 * u, y2 * u),
+            w, androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        line(3f, 6f, 21f, 6f)
+        line(9f, 6f, 9f, 3f); line(9f, 3f, 15f, 3f); line(15f, 3f, 15f, 6f)
+        line(5f, 6f, 6f, 21f); line(6f, 21f, 18f, 21f); line(18f, 21f, 19f, 6f)
+        line(10f, 10f, 10f, 17f); line(14f, 10f, 14f, 17f)
     }
 }
 
@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
                 primary = ComposeColor(0xFF55A9ED), onPrimary = ComposeColor(0xFF142B46),
                 primaryContainer = ComposeColor(0xFF2B4A66), secondaryContainer = ComposeColor(0xFF243044), onSecondaryContainer = ComposeColor(0xFFB7C0CE),
                 surfaceContainer = ComposeColor(0xFF172536), surfaceContainerHigh = ComposeColor(0xFF1D2B3B), surfaceVariant = ComposeColor(0xFF151D2B), secondary = ComposeColor(0xFF00A391),
-                background = ComposeColor(0xFF101116), surface = ComposeColor(0xFF1B2432),
+                background = ComposeColor(0xFF0D0F12), surface = ComposeColor(0xFF1B2432),
                 onSurface = ComposeColor(0xFFE7ECF3)
             ) else lightColorScheme(
                 primary = ComposeColor(0xFF267FCC), primaryContainer = ComposeColor(0xFFCBE3F8),
@@ -227,7 +227,7 @@ class MainActivity : ComponentActivity() {
     private fun title(file: File): String =
         if (file.extension.equals("txt", true))
             file.useLines { it.firstOrNull()?.take(40) ?: file.nameWithoutExtension }
-        else file.nameWithoutExtension
+        else file.nameWithoutExtension.replaceFirst(Regex("^\\d{13}-"), "")
 
     private fun saveResumeIndex(fileName: String, index: Int) {
         prefs.edit()
@@ -458,30 +458,33 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = openingTitle != null) {
                     openJob?.cancel()
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BookLogo(Modifier.size(52.dp))
-                        Text("Audio Documents", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif))
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        TextButton(onClick = {
-                            try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-                            catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                        }) { Text("⚙") }
-                        TextButton(onClick = { onTheme(if (prefs.getInt("theme_choice", -1) == 1) 0 else 1) }) { Text("◐") }
+                var infoDialog by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BookLogo(Modifier.size(40.dp))
+                    Text("Audio Documents", fontSize = 23.sp, fontFamily = FontFamily.Serif, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1)
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.size(40.dp).background(ComposeColor(0xFF55A9ED), CircleShape).clickable { infoDialog = true }, contentAlignment = Alignment.Center) {
+                        Text("i", color = ComposeColor(0xFF102C46), fontSize = 23.sp, fontFamily = FontFamily.Serif, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     }
                 }
+                if (infoDialog) AlertDialog(
+                    onDismissRequest = { infoDialog = false },
+                    title = { Text("Audio Documents") },
+                    text = { Text("Listen to PDF, Word, EPUB and pasted text. Tap Import Document or Paste from Clipboard to add one.") },
+                    confirmButton = { TextButton(onClick = { infoDialog = false }) { Text("Close") } }
+                )
+                Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val teal = FilterChipDefaults.filterChipColors(selectedContainerColor = ComposeColor(0xFF008F80), selectedLabelColor = ComposeColor.White)
-                    FilterChip(colors = teal, shape = RoundedCornerShape(14.dp), modifier = Modifier.height(56.dp).widthIn(min = 90.dp), selected = selectedFolder.isBlank(), onClick = { selectedFolder = "" }, label = { Text("All") })
-                    FilterChip(colors = teal, shape = RoundedCornerShape(14.dp), modifier = Modifier.height(56.dp).widthIn(min = 90.dp), selected = selectedFolder == "__unfiled__", onClick = { selectedFolder = "__unfiled__" }, label = { Text("Unfiled") })
-                    folderList.forEach { folder -> FilterChip(colors = teal, shape = RoundedCornerShape(14.dp), modifier = Modifier.height(56.dp).widthIn(min = 90.dp), selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
+                    FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder.isBlank(), onClick = { selectedFolder = "" }, label = { Text("All") })
+                    FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder == "__unfiled__", onClick = { selectedFolder = "__unfiled__" }, label = { Text("Unfiled") })
+                    folderList.forEach { folder -> FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
                     TextButton(onClick = { folderDialog = true }) { Text("＋ Folders") }
                 }
                 OutlinedTextField(
                     value = searchQuery, onValueChange = { searchQuery = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("Search documents") }, leadingIcon = { Text("⌕", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) },
-                    shape = RoundedCornerShape(20.dp)
+                    placeholder = { Text("Search documents", fontFamily = FontFamily.Serif, fontSize = 18.sp) }, leadingIcon = { Text("⌕", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) },
+                    shape = RoundedCornerShape(18.dp)
                 )
                 val visibleFiles = files.filter {
                     (selectedFolder.isBlank() || if (selectedFolder == "__unfiled__") fileFolder(it).isBlank() else fileFolder(it) == selectedFolder) &&
@@ -527,6 +530,11 @@ class MainActivity : ComponentActivity() {
                 LazyColumn(Modifier.weight(1f)) {
                     itemsIndexed(visibleFiles) { _, file ->
                         val savedPos = loadResumeIndex(file.name)
+                        val pages = remember(file.name) {
+                            if (!file.extension.equals("pdf", true)) 0 else try {
+                                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { it.pageCount } }
+                            } catch (_: Exception) { 0 }
+                        }
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -534,13 +542,15 @@ class MainActivity : ComponentActivity() {
                                 .clickable(enabled = openingTitle == null && !importing) {
                                     openSavedFile(file)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .heightIn(min = 94.dp)
+                                .padding(start = 16.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            BookLogo(Modifier.size(54.dp))
+                            BookLogo(Modifier.size(52.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(title(file), style = MaterialTheme.typography.titleMedium)
+                                Text(title(file), fontSize = 16.sp, lineHeight = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (pages > 0) Text("$pages pages", fontSize = 14.sp, fontFamily = FontFamily.Serif, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (savedPos > 0) {
                                     Text(
                                         "${((savedPos * 100f) / prefs.getInt("total_parts_${file.name}", 0).coerceAtLeast(1)).roundToInt()}% read · part ${savedPos + 1}",
@@ -549,13 +559,9 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                TextButton(onClick = { moveFile = file }, enabled = openingTitle == null, contentPadding = PaddingValues(2.dp)) { Text("⋮", fontSize = 22.sp) }
-                                TextButton(
-                                onClick = { deleteFile = file },
-                                enabled = openingTitle == null,
-                                contentPadding = PaddingValues(2.dp)
-                            ) { TrashIcon(Modifier.size(26.dp)) }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { moveFile = file }, enabled = openingTitle == null) { Text("⋮", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                IconButton(onClick = { deleteFile = file }, enabled = openingTitle == null) { TrashIcon(Modifier.size(22.dp)) }
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -617,18 +623,21 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     },
-                    modifier = Modifier.fillMaxWidth().height(66.dp),
+                    modifier = Modifier.fillMaxWidth().height(57.dp),
                     enabled = !importing && openingTitle == null,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF55A9ED), contentColor = ComposeColor(0xFF142B46)),
                     contentPadding = PaddingValues(0.dp)
                     ) { Icon(Icons.Filled.FileUpload, null); Spacer(Modifier.width(10.dp)); Text(if (importing) "Importing…" else "Import Document") }
                 Spacer(Modifier.height(8.dp))
-                TextButton(
+                Button(
                     onClick = { message = paste(selectedFolder.takeUnless { it == "__unfiled__" }.orEmpty()); files = saved() },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = openingTitle == null
+                    modifier = Modifier.fillMaxWidth().height(53.dp),
+                    enabled = openingTitle == null,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF008F80), contentColor = ComposeColor(0xFFC9F0E9))
                 ) {
-                    Text("⎘  Paste from clipboard")
+                    Text("⎘  Paste from Clipboard")
                 }
                 deleteFile?.let { file -> AlertDialog(
                     onDismissRequest = { deleteFile = null },
