@@ -475,7 +475,7 @@ class MainActivity : ComponentActivity() {
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val teal = FilterChipDefaults.filterChipColors(selectedContainerColor = ComposeColor(0xFF008F80), selectedLabelColor = ComposeColor.White)
+                    val teal = FilterChipDefaults.filterChipColors(selectedContainerColor = ComposeColor(0xFF087E73), selectedLabelColor = ComposeColor.White)
                     FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder.isBlank(), onClick = { selectedFolder = "" }, label = { Text("All") })
                     FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder == "__unfiled__", onClick = { selectedFolder = "__unfiled__" }, label = { Text("Unfiled") })
                     folderList.forEach { folder -> FilterChip(colors = teal, shape = RoundedCornerShape(10.dp), modifier = Modifier.height(49.dp).widthIn(min = 50.dp), selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
@@ -637,7 +637,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(44.dp),
                     enabled = openingTitle == null,
                     shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF008F80), contentColor = ComposeColor(0xFFC9F0E9))
+                    colors = ButtonDefaults.buttonColors(containerColor = ComposeColor(0xFF202B3B), contentColor = ComposeColor(0xFFC5CCD5))
                 ) {
                     Text("⎘  Paste from Clipboard")
                 }
@@ -868,6 +868,9 @@ class MainActivity : ComponentActivity() {
                     }
                     if (showReaderSettings) AlertDialog(
                         onDismissRequest = { showReaderSettings = false },
+                        containerColor = ComposeColor(0xFF1B2939),
+                        titleContentColor = ComposeColor(0xFFE9EFF6),
+                        textContentColor = ComposeColor(0xFFC3CCD8),
                         shape = RoundedCornerShape(28.dp),
                         title = { Text("Settings", fontFamily = FontFamily.Serif, fontSize = 29.sp) },
                         text = {
