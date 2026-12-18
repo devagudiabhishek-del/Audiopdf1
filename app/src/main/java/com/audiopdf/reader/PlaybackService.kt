@@ -15,6 +15,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.widget.Toast
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -49,6 +50,15 @@ data class PlaybackUiState(
     val estimatedRemainingSeconds: Long = 0L
 )
 
+/** Progress of "Prepare audio" for one document. */
+data class PrepareUiState(
+    val file: String = "",
+    val running: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    val completed: Boolean = false
+)
+
 class PlaybackService : Service() {
 
     inner class LocalBinder : Binder() {
@@ -66,6 +76,11 @@ class PlaybackService : Service() {
     private var documentTitle: String = ""
     private var documentFile: String = ""
     private var resumeOnFocusGain = false
+
+    private var preparing = false
+    private var preparingTitle = ""
+    private var prepareDone = 0
+    private var prepareTotal = 0
 
     private val audioManager by lazy { getSystemService(AudioManager::class.java) }
 
@@ -125,7 +140,7 @@ class PlaybackService : Service() {
                 getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).edit()
                     .putInt("resume_index_$documentFile", idx).apply()
             }
-            if (!playing) {
+            if (!playing && !preparing) {
                 releaseWakeLock()
             }
             emitState()
@@ -140,7 +155,7 @@ class PlaybackService : Service() {
         }
         speechRate = getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).getFloat("speech_rate", 1f).coerceIn(0.5f, 2f)
         speaker.setSpeechRate(speechRate)
-        speaker.setVoice(getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).getInt("voice_id", DEFAULT_VOICE))
+        speaker.setVoice(getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).getInt("voice_id", DEFAULT_VOICE).takeIf { id -> VOICES.any { it.second == id } } ?: DEFAULT_VOICE)
 
         mediaSession = MediaSessionCompat(this, "AudioPDFMediaSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
@@ -169,6 +184,7 @@ class PlaybackService : Service() {
             ACTION_REWIND_30 -> skipSeconds(-30)
             ACTION_FORWARD_30 -> skipSeconds(30)
             ACTION_STOP -> stopPlaybackAndService()
+            ACTION_STOP_PREPARE -> cancelPreparing()
         }
         return START_NOT_STICKY
     }
@@ -198,7 +214,7 @@ class PlaybackService : Service() {
         }
 
         currentIndex = if (list.isEmpty()) 0 else initialIndex.coerceIn(list.indices)
-        speaker.load(list, currentIndex)
+        speaker.load(list, currentIndex, fileName)
         documentFile = fileName
         emitState()
         updateMediaSession()
@@ -242,7 +258,10 @@ class PlaybackService : Service() {
     }
 
     fun setVoice(id: Int) {
-        getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE).edit().putInt("voice_id", id).apply()
+        val saved = getSharedPreferences("audiopdf_prefs", Context.MODE_PRIVATE)
+        // Audio is saved per voice, so preparing with the old voice has to stop.
+        if (preparing && saved.getInt("voice_id", DEFAULT_VOICE) != id) cancelPreparing()
+        saved.edit().putInt("voice_id", id).apply()
         speaker.setVoice(id)
     }
 
@@ -279,8 +298,10 @@ class PlaybackService : Service() {
     fun pause() {
         abandonFocus()
         speaker.stop()
-        releaseWakeLock()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+        if (!preparing) {
+            releaseWakeLock()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+        }
         updateNotification()
     }
 
@@ -306,9 +327,104 @@ class PlaybackService : Service() {
         abandonFocus()
         speaker.stop()
         documentFile = ""
+        if (preparing) {
+            // Leaving the document does not stop "Prepare audio". It keeps going in the background.
+            updatePrepareNotification()
+            return
+        }
         releaseWakeLock()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /** Makes and saves the audio for the open document, a little at a time, in the background. */
+    fun startPreparing() {
+        if (sentences.isEmpty() || documentFile.isEmpty()) return
+        val file = documentFile
+        val started = speaker.startPreparing(
+            onProgress = { done, total ->
+                prepareDone = done
+                prepareTotal = total
+                _prepare.value = PrepareUiState(file, true, done, total)
+                updatePrepareNotification()
+            },
+            onFinished = { completed -> finishPreparing(file, completed) }
+        )
+        if (!started) {
+            Toast.makeText(this, "Choose the Adam voice in Settings first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        preparing = true
+        preparingTitle = documentTitle
+        prepareDone = 0
+        prepareTotal = sentences.size
+        _prepare.value = PrepareUiState(file, true, 0, sentences.size)
+        acquireWakeLock()
+        promoteToForeground()
+    }
+
+    fun cancelPreparing() {
+        if (!preparing) return
+        speaker.cancelPrepare()
+        val last = _prepare.value
+        _prepare.value = last.copy(running = false, completed = false)
+        endPreparing()
+    }
+
+    private fun finishPreparing(file: String, completed: Boolean) {
+        val last = _prepare.value
+        _prepare.value = PrepareUiState(file, false, if (completed) last.total else last.done, last.total, completed)
+        if (completed) Toast.makeText(this, "Audio is ready.", Toast.LENGTH_LONG).show()
+        endPreparing()
+    }
+
+    private fun endPreparing() {
+        preparing = false
+        if (isPlaying) return
+        releaseWakeLock()
+        if (documentFile.isEmpty()) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        } else {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+            updateNotification()
+        }
+    }
+
+    fun preparedParagraphs(): Int = speaker.preparedParagraphs()
+
+    fun preparedBytes(): Long = speaker.preparedBytes()
+
+    fun deletePreparedAudio() {
+        cancelPreparing()
+        speaker.deletePrepared()
+        _prepare.value = PrepareUiState()
+    }
+
+    private fun updatePrepareNotification() {
+        if (!preparing || isPlaying) return
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildPrepareNotification())
+    }
+
+    private fun buildPrepareNotification(): Notification {
+        val openApp = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Preparing audio")
+            .setContentText(preparingTitle.ifBlank { "AudioPDF" })
+            .setSubText("$prepareDone / $prepareTotal")
+            .setProgress(prepareTotal.coerceAtLeast(1), prepareDone, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", servicePendingIntent(ACTION_STOP_PREPARE, 7))
+            .build()
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -362,12 +478,13 @@ class PlaybackService : Service() {
     }
 
     private fun updateNotification() {
-        if (sentences.isEmpty()) return
+        if (sentences.isEmpty() && !preparing) return
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun buildNotification(): Notification {
+        if (preparing && !isPlaying) return buildPrepareNotification()
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -526,9 +643,13 @@ class PlaybackService : Service() {
         const val ACTION_REWIND_30 = "com.audiopdf.reader.action.REWIND_30"
         const val ACTION_FORWARD_30 = "com.audiopdf.reader.action.FORWARD_30"
         const val ACTION_STOP = "com.audiopdf.reader.action.STOP"
+        const val ACTION_STOP_PREPARE = "com.audiopdf.reader.action.STOP_PREPARE"
 
         private val _state = MutableStateFlow(PlaybackUiState())
         val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+        private val _prepare = MutableStateFlow(PrepareUiState())
+        val prepare: StateFlow<PrepareUiState> = _prepare.asStateFlow()
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(

@@ -283,6 +283,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearFileMetadata(fileName: String) {
+        if (PlaybackService.prepare.value.file == fileName) playbackService?.cancelPreparing()
+        AudioCache(this).delete(fileName)
         File(filesDir, "ocr/$fileName.json").delete()
         val editor = prefs.edit()
             .remove("resume_index_$fileName")
@@ -369,12 +371,14 @@ class MainActivity : ComponentActivity() {
         var folderDialog by remember { mutableStateOf(false) }
         var newFolderName by remember { mutableStateOf("") }
         var moveFile by remember { mutableStateOf<File?>(null) }
+        var smoothPlay by remember { mutableStateOf(prefs.getBoolean("smooth_play", false)) }
         var deleteFile by remember { mutableStateOf<File?>(null) }
-        var voiceId by remember { mutableIntStateOf(prefs.getInt("voice_id", DEFAULT_VOICE)) }
+        var voiceId by remember { mutableIntStateOf(prefs.getInt("voice_id", DEFAULT_VOICE).takeIf { id -> VOICES.any { it.second == id } } ?: DEFAULT_VOICE) }
         var speechRate by remember { mutableFloatStateOf(prefs.getFloat("speech_rate", 1f).coerceIn(0.5f, 2f)) }
         var readerFontSize by remember { mutableIntStateOf(prefs.getInt("reader_font_size", 20).coerceIn(16, 28)) }
         var showReaderSettings by remember { mutableStateOf(false) }
         val playbackState by PlaybackService.state.collectAsState()
+        val prepareState by PlaybackService.prepare.collectAsState()
         val scope = rememberCoroutineScope()
 
         val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -418,7 +422,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        fun openSavedFile(file: File) {
+        fun openSavedFile(file: File, prepareOnly: Boolean = false) {
             if (openingTitle != null || importing) return
             val docTitle = title(file)
             openingTitle = docTitle
@@ -446,8 +450,16 @@ class MainActivity : ComponentActivity() {
                     saveResumeIndex(file.name, resumeIndex)
                     lastOpenedFileName = file.name
                     playbackService?.loadDocument(file.name, document.title, allSentences, resumeIndex)
-                    openFile = file
-                    open = document
+                    if (prepareOnly) {
+                        // Stay in the library: the audio is made in the background.
+                        PlaybackService.start(this@MainActivity)
+                        playbackService?.startPreparing()
+                        playbackService?.stopPlaybackAndService()
+                        message = "Preparing the audio of $docTitle in the background."
+                    } else {
+                        openFile = file
+                        open = document
+                    }
                 } catch (_: CancellationException) {
                     message = "Cancelled opening $docTitle."
                 } catch (e: Exception) {
@@ -560,6 +572,19 @@ class MainActivity : ComponentActivity() {
                             Column(Modifier.weight(1f)) {
                                 Text(title(file), fontSize = 16.sp, lineHeight = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 if (pages > 0) Text("$pages pages", fontSize = 14.sp, fontFamily = FontFamily.Serif, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (prepareState.file == file.name && prepareState.running) {
+                                    Text(
+                                        "Preparing audio: ${prepareState.done * 100 / prepareState.total.coerceAtLeast(1)}%",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { prepareState.done.toFloat() / prepareState.total.coerceAtLeast(1) },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 8.dp)
+                                    )
+                                } else if (prepareState.file == file.name && prepareState.completed) {
+                                    Text("Audio ready", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
                                 if (savedPos > 0) {
                                     Text(
                                         "${((savedPos * 100f) / prefs.getInt("total_parts_${file.name}", 0).coerceAtLeast(1)).roundToInt()}% read · part ${savedPos + 1}",
@@ -569,7 +594,54 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { moveFile = file }, enabled = openingTitle == null) { Text("⋮", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                var menuOpen by remember(file.name) { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { menuOpen = true }, enabled = openingTitle == null) { Text("⋮", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                    DropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismissRequest = { menuOpen = false },
+                                        shape = RoundedCornerShape(8.dp),
+                                        containerColor = ComposeColor(0xFF1B2838)
+                                    ) {
+                                        val preparingThis = prepareState.running && prepareState.file == file.name
+                                        val hasAudio = remember(menuOpen, prepareState.completed) { AudioCache(this@MainActivity).sizeOf(file.name) > 0 }
+                                        DropdownMenuItem(text = { Text("Move to folder", fontSize = 18.sp, color = ComposeColor(0xFFE7ECF3)) }, onClick = { menuOpen = false; moveFile = file })
+                                        DropdownMenuItem(
+                                            text = { Text(if (preparingThis) "Stop preparing (${prepareState.done * 100 / prepareState.total.coerceAtLeast(1)}%)" else "Prepare audio", fontSize = 18.sp, color = ComposeColor(0xFFE7ECF3)) },
+                                            onClick = {
+                                                menuOpen = false
+                                                if (preparingThis) {
+                                                    playbackService?.cancelPreparing()
+                                                } else if (voiceId < 0) {
+                                                    android.widget.Toast.makeText(this@MainActivity, "Open a document and choose the Adam voice in Settings first.", android.widget.Toast.LENGTH_LONG).show()
+                                                } else {
+                                                    openSavedFile(file, prepareOnly = true)
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (smoothPlay) "Smooth play: on" else "Smooth play: off", fontSize = 18.sp, color = ComposeColor(0xFFE7ECF3)) },
+                                            onClick = {
+                                                menuOpen = false
+                                                smoothPlay = !smoothPlay
+                                                prefs.edit().putBoolean("smooth_play", smoothPlay).apply()
+                                                android.widget.Toast.makeText(
+                                                    this@MainActivity,
+                                                    if (smoothPlay) "Smooth play on: the first page is prepared before it starts" else "Smooth play off: starts at once",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        )
+                                        if (hasAudio) {
+                                            DropdownMenuItem(text = { Text("Delete prepared audio", fontSize = 18.sp, color = ComposeColor(0xFFE7ECF3)) }, onClick = {
+                                                menuOpen = false
+                                                if (preparingThis) playbackService?.cancelPreparing()
+                                                AudioCache(this@MainActivity).delete(file.name)
+                                            })
+                                        }
+                                        DropdownMenuItem(text = { Text("Delete", fontSize = 18.sp, color = ComposeColor(0xFFE7ECF3)) }, onClick = { menuOpen = false; deleteFile = file })
+                                    }
+                                }
                                 IconButton(onClick = { deleteFile = file }, enabled = openingTitle == null) { TrashIcon(Modifier.size(22.dp)) }
                             }
                         }
